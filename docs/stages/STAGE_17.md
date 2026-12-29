@@ -107,7 +107,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 | 9 | Log files and crash reports, game and server | done |
 | 10 | The package: player files in their own folder, the Master Server's address built in, licences, the client and server zips | done |
 | 11 | Versions and updates: `/client/latest`, the notice, the server list | done |
-| 12 | A real server on the internet, with real sign-ins (needs the project owner) | in progress: the server runs at `odyssey.hopto.org`, and a player on another machine signed in and played. That showed models without textures in towns (more textured faces than the renderer had room for), fixed in 0.17.1. Still to try: Google, a backup restored, an update with an announced shutdown, a day of running |
+| 12 | A real server on the internet, with real sign-ins (needs the project owner) | in progress: the server runs at `odyssey.hopto.org`, and a player on another machine signed in and played. That showed models without textures in towns (more textured faces than the renderer had room for), fixed in 0.17.1. 0.17.2 made sign-in and the services safer, and testing keys decide who may play. Still to try: Google, a backup restored, an update with an announced shutdown, a day of running |
 | 13 | Play test and wrap-up (`STAGE_17_PLAYTEST.md`): the first hour on a clean Windows machine, by people new to the game | planned |
 
 Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full

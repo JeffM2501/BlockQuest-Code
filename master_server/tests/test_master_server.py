@@ -6,6 +6,7 @@ import io
 import json
 import re
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -13,9 +14,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+import manage_keys
 import manage_release
-from config import Settings
-from db import Database, now_unix
+from config import Settings, load_settings
+from db import Database, clean_testing_key, now_unix
 from guard import RateLimit, address_key
 from main import create_app
 from oauth import OAuthUser
@@ -125,7 +127,7 @@ def test_login_code_refusals(tmp_path: Path) -> None:
     assert client.get("/auth/github/callback?code=abc&state=nope").status_code == 404  # not enabled here
 
 
-def make_provider_client(tmp_path: Path, base_url: str = "https://auth.test") -> tuple[TestClient, Database]:
+def make_provider_client(tmp_path: Path, base_url: str = "https://auth.test", need_key: bool = False) -> tuple[TestClient, Database]:
     db = Database(str(tmp_path / "d.db"))
     settings = Settings(
         base_url=base_url,
@@ -140,6 +142,7 @@ def make_provider_client(tmp_path: Path, base_url: str = "https://auth.test") ->
         github_client_secret="",
         discord_client_id="123",
         discord_client_secret="shh",
+        require_testing_key=need_key,
     )
     return TestClient(create_app(settings=settings, db=db), base_url=base_url, follow_redirects=False), db
 
@@ -225,6 +228,179 @@ def test_public_requests_are_limited(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert limit.allow("d") and limit.allow("a")
     assert address_key("2001:db8::1") == address_key("2001:db8::ffff") != address_key("2001:db8:0:1::1")
     assert address_key("::ffff:1.2.3.4") == address_key("1.2.3.4") != address_key("1.2.3.5")
+
+
+class Testers:
+    """A closed server, and people who sign in to it with Discord, each in their own browser."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        async def exchange(provider: str, code: str, cfg: Settings) -> OAuthUser:
+            return OAuthUser(provider, code, f"Name {code}")
+
+        monkeypatch.setattr(main, "exchange_code_for_user", exchange)
+        self.game, self.db = make_provider_client(tmp_path, need_key=True)
+        self.server = {"Authorization": f"Bearer {self.db.add_server_key('srv', 'S')}"}
+
+    def sign_in(self, who: str):
+        """(browser, login, the page after Discord)"""
+        browser = TestClient(self.game.app, base_url="https://auth.test", follow_redirects=False)
+        login = start_login(self.game, "discord")
+        state = parse_qs(urlparse(confirm(browser, login).headers["location"]).query)["state"][0]
+        return browser, login, browser.get(f"/auth/discord/callback?code={who}&state={state}")
+
+    def enter(self, browser: TestClient, page, key: str):
+        return browser.post("/auth/key", data={"ticket": re.search(r"name='ticket' value='([^']+)'", page.text)[1], "key": key})
+
+    def result(self, login: dict) -> dict:
+        return poll(self.game, login["code"], login["pollKey"]).json()
+
+    def valid(self, token: str) -> dict:
+        return self.game.post("/auth/validate", headers=self.server, json={"token": token}).json()
+
+    def accounts(self) -> int:
+        with self.db.connect() as conn:
+            return conn.execute("SELECT COUNT(*) FROM players").fetchone()[0]
+
+
+def test_a_new_account_needs_a_testing_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    t = Testers(tmp_path, monkeypatch)
+    (_, key), (_, other) = t.db.add_testing_keys(2)
+    browser, login, page = t.sign_in("ann")
+    assert page.status_code == 200 and "Your testing key" in page.text
+    assert login["expiresAt"] >= now_unix() + 890  # time to look for it
+
+    # Without one: no session, and no account either.
+    for wrong in ("", "BQ-AAAAA-AAAAA-AAAAA", "x' OR 1=1 --", "1-001"):
+        refused = t.enter(browser, page, wrong)
+        assert refused.status_code == 400 and "isn't good" in refused.text
+    assert t.result(login) == {"status": "pending"}
+    assert t.accounts() == 0
+
+    # Another browser can't finish it, not even knowing the ticket.
+    stranger = TestClient(t.game.app, base_url="https://auth.test")
+    assert t.enter(stranger, page, key).status_code == 400
+    assert t.accounts() == 0
+
+    # However it's typed.
+    done = t.enter(browser, page, f"  {key.lower().replace('-', ' ')} ")
+    assert done.status_code == 200 and "Name ann" in done.text
+    ann = t.result(login)
+    assert ann["status"] == "done" and t.valid(ann["token"])["valid"]
+    # The page is finished: another key isn't taken.
+    assert t.enter(browser, page, other).status_code == 400
+
+    # Next time nobody asks.
+    _, login, page = t.sign_in("ann")
+    assert "Name ann" in page.text
+    assert t.result(login)["playerId"] == ann["playerId"]
+
+    # The key lets nobody else in.
+    browser, login, page = t.sign_in("bob")
+    assert t.enter(browser, page, key).status_code == 400
+    assert t.accounts() == 1
+    assert t.enter(browser, page, other).status_code == 200
+
+
+def test_revoking_a_testing_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    t = Testers(tmp_path, monkeypatch)
+    (name, key), (_, second), (free, unused) = t.db.add_testing_keys(3)
+    browser, login, page = t.sign_in("ann")
+    t.enter(browser, page, key)
+    ann = t.result(login)
+    assert t.db.revoke_testing_key(name) == {"name": "1-001", "account": "Name ann", "already": False}
+    assert t.valid(ann["token"]) == {"valid": False, "reason": "invalid"}
+    assert t.db.revoke_testing_key(key)["already"]
+    assert t.db.revoke_testing_key("9-001") is None and t.db.revoke_testing_key("nonsense") is None
+
+    # Asked for a new key; the old one is no good, and neither is one revoked before anyone used it.
+    t.db.revoke_testing_key(unused)
+    browser, login, page = t.sign_in("ann")
+    assert "no testing key that is still good" in page.text
+    assert t.enter(browser, page, key).status_code == 400
+    assert t.enter(browser, page, unused).status_code == 400
+    assert t.enter(browser, page, second).status_code == 200
+    assert t.result(login)["playerId"] == ann["playerId"]  # the same account, with its characters
+
+
+def test_testing_key_edges(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    t = Testers(tmp_path, monkeypatch)
+    keys = [key for _, key in t.db.add_testing_keys(4)]
+    # Accounts from before the keys: their sessions stop working, and they're asked too.
+    old = t.db.find_or_create_player("discord", "old", "Old")
+    token, _ = t.db.create_session(old["player_id"], 30)
+    assert t.valid(token) == {"valid": False, "reason": "invalid"}
+    # Two pages open for one account: only one key is used up.
+    (b1, _, p1), (b2, _, p2) = t.sign_in("old"), t.sign_in("old")
+    assert t.enter(b1, p1, keys[0]).status_code == t.enter(b2, p2, keys[1]).status_code == 200
+    assert t.valid(token)["valid"]
+    assert [row["used_at"] is not None for row in t.db.list_testing_keys()] == [True, False, False, False]
+    # A deleted account's key isn't free again.
+    with t.db.connect() as conn:
+        conn.execute("DELETE FROM players")
+    browser, _, page = t.sign_in("new")
+    assert t.enter(browser, page, keys[0]).status_code == 400
+    # Banned: no key helps.
+    bad = t.db.find_or_create_player("discord", "bad", "Bad")
+    with t.db.connect() as conn:
+        conn.execute("UPDATE players SET banned = 1 WHERE player_id = ?", (bad["player_id"],))
+    assert t.sign_in("bad")[2].status_code == 403
+    # Too late.
+    browser, login, page = t.sign_in("late")
+    with t.db.connect() as conn:
+        conn.execute("UPDATE login_codes SET expires_at = ? WHERE code = ?", (now_unix() - 1, login["code"]))
+    assert "expired" in t.enter(browser, page, keys[2]).text
+
+
+def test_two_people_with_one_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    t = Testers(tmp_path, monkeypatch)
+    [(_, key)] = t.db.add_testing_keys(1)
+    pages = [t.sign_in(f"p{i}") for i in range(8)]
+    tickets = [re.search(r"name='ticket' value='([^']+)'", page.text)[1] for _, _, page in pages]
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(lambda ticket: t.db.redeem_testing_key(ticket, key)[0], tickets))
+    assert sorted(results) == ["ok"] + ["refused"] * 7
+    assert t.accounts() == 1
+
+
+def test_a_public_server_is_closed_unless_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    for dev, need, closed in (("false", None, True), ("true", None, False), ("false", "false", False), ("true", "true", True)):
+        monkeypatch.setenv("ALLOW_DEV_LOGIN", dev)
+        monkeypatch.delenv("REQUIRE_TESTING_KEY", raising=False)
+        if need:
+            monkeypatch.setenv("REQUIRE_TESTING_KEY", need)
+        assert load_settings().require_testing_key is closed
+
+
+def test_manage_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "k.db"))
+    monkeypatch.setenv("REQUIRE_TESTING_KEY", "true")
+    assert manage_keys.main(["new", "--label", "First testers"]) == 0
+    out = capsys.readouterr()
+    lines = [line.split("\t") for line in out.out.splitlines()]
+    assert [line[0] for line in lines] == [f"1-{i:03}" for i in range(1, 101)]
+    keys = {line[1] for line in lines}
+    assert len(keys) == 100 and all(clean_testing_key(k) == k and re.fullmatch(r"BQ(-[A-HJKMNP-TV-Z2-9]{5}){3}", k) for k in keys)
+    assert "100 keys, 1-001 to 1-100" in out.err
+    assert manage_keys.main(["new", "--count", "2"]) == 0
+    assert capsys.readouterr().out.startswith("2-001\t")
+    assert manage_keys.main(["new", "--count", "0"]) == 1
+
+    # The keys themselves aren't in the database.
+    raw = b"".join(p.read_bytes() for p in tmp_path.glob("k.db*"))
+    assert not any(k.encode() in raw for k in keys)
+
+    db = Database(str(tmp_path / "k.db"))
+    player = db.find_or_create_player("github", "1", "Evil\x1b[2JName")
+    with db.connect() as conn:
+        conn.execute("UPDATE testing_keys SET player_id = ?, used_at = 1 WHERE block = 1 AND number = 7", (player["player_id"],))
+    capsys.readouterr()
+    assert manage_keys.main(["revoke", "1-007", "2-001", "5-005"]) == 1
+    out = capsys.readouterr()
+    assert "Revoked 1-007: Evil?[2JName is signed out" in out.out and "nobody had used it" in out.out and "no key '5-005'" in out.err
+    assert manage_keys.main(["list", "--revoked"]) == 0
+    listed = capsys.readouterr().out.splitlines()
+    assert len(listed) == 3 and "First testers  Evil?[2JName (github)" in listed[0]
+    assert listed[-1] == "100 free, 0 used, 2 revoked"
 
 
 def test_documentation_is_for_development(tmp_path: Path) -> None:

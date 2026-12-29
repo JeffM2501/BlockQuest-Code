@@ -32,6 +32,7 @@ class Settings:
     discord_client_id: str = ""
     discord_client_secret: str = ""
     login_code_ttl_seconds: int = 300  # how long the client waits for a browser sign-in
+    require_testing_key: bool = False  # only accounts with a testing key may play (manage_keys.py)
 
     @property
     def google_enabled(self) -> bool:
@@ -59,17 +60,20 @@ class Settings:
 
 
 def load_settings() -> Settings:
+    allow_dev_login = _env_bool("ALLOW_DEV_LOGIN", False)
     return Settings(
         base_url=os.getenv("BASE_URL", "http://127.0.0.1:8080").rstrip("/"),
         db_path=os.getenv("DB_PATH", "master.db"),
         session_ttl_days=max(1, int(os.getenv("SESSION_TTL_DAYS", "30"))),
         heartbeat_timeout_seconds=max(15, int(os.getenv("HEARTBEAT_TIMEOUT_SECONDS", "90"))),
         default_max_characters=max(1, int(os.getenv("DEFAULT_MAX_CHARACTERS", "4"))),
-        allow_dev_login=_env_bool("ALLOW_DEV_LOGIN", False),
+        allow_dev_login=allow_dev_login,
         google_client_id=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
         google_client_secret=os.getenv("GOOGLE_CLIENT_SECRET", "").strip(),
         github_client_id=os.getenv("GITHUB_CLIENT_ID", "").strip(),
         github_client_secret=os.getenv("GITHUB_CLIENT_SECRET", "").strip(),
         discord_client_id=os.getenv("DISCORD_CLIENT_ID", "").strip(),
         discord_client_secret=os.getenv("DISCORD_CLIENT_SECRET", "").strip(),
+        # A public server is closed until its owner says otherwise.
+        require_testing_key=_env_bool("REQUIRE_TESTING_KEY", not allow_dev_login),
     )

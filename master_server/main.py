@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import secrets
+from typing import Any
 from urllib.parse import parse_qs, urlencode
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
@@ -98,6 +99,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     docs = {} if cfg.allow_dev_login else {"docs_url": None, "redoc_url": None, "openapi_url": None}
     app = FastAPI(title="BlockQuest Master Server", version="0.1.0", **docs)
     app.state.settings = cfg
+    # Time to find the e-mail with the key, too: the game waits 15 minutes at most.
+    login_ttl = max(cfg.login_code_ttl_seconds, 900) if cfg.require_testing_key else cfg.login_code_ttl_seconds
     app.state.db = database
 
     # What anyone may call without an account, per address and minute. A game polls 30 times a minute.
@@ -107,13 +110,24 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     # The browser that confirmed a sign-in is the only one that may finish it: these cookies say so. With the
     # __Host- prefix, no other site under the same domain can set them.
     secure = cfg.base_url.startswith("https://")
-    confirm_cookie, state_cookie = (("__Host-" if secure else "") + name for name in ("bq_confirm", "bq_state"))
+    confirm_cookie, state_cookie, ticket_cookie = (
+        ("__Host-" if secure else "") + name for name in ("bq_confirm", "bq_state", "bq_ticket")
+    )
 
     def set_cookie(response: Response, name: str, value: str) -> None:
-        response.set_cookie(name, value, max_age=600, path="/", secure=secure, httponly=True, samesite="lax")
+        response.set_cookie(name, value, max_age=900, path="/", secure=secure, httponly=True, samesite="lax")
 
     def same(a: str | None, b: str) -> bool:
         return bool(a) and secrets.compare_digest(a.encode(), b.encode())
+
+    async def read_form(request: Request, *names: str) -> list[str]:
+        body = b""
+        async for part in request.stream():
+            body += part
+            if len(body) > 1024:
+                raise HTTPException(status_code=413, detail="Too long")
+        fields = parse_qs(body.decode("ascii", "replace"))
+        return [fields.get(name, [""])[0] for name in names]
 
     @app.middleware("http")
     async def safe_headers(request: Request, call_next):
@@ -168,7 +182,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     def login_start(body: LoginStartRequest) -> dict[str, object]:
         if body.provider not in cfg.enabled_providers():
             raise HTTPException(status_code=404, detail=f"Provider '{body.provider}' is not enabled")
-        started = database.start_login(body.provider, cfg.login_code_ttl_seconds)
+        started = database.start_login(body.provider, login_ttl)
         if started is None:
             raise HTTPException(status_code=503, detail="Too many sign-ins at once", headers={"Retry-After": "60"})
         code, poll_key, expires_at = started
@@ -189,7 +203,28 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         return result
 
     def finish(code: str, provider: str, provider_user_id: str, display_name: str, email: str | None = None) -> HTMLResponse:
-        player = database.find_or_create_player(provider, provider_user_id, display_name, email)
+        known = database.find_player(provider, provider_user_id)
+        if cfg.require_testing_key and not (known and (known["banned"] or known["has_key"])):
+            # Nobody gets an account before they have a key.
+            ticket = database.create_key_ticket(code, provider, provider_user_id, display_name, email)
+            return ask_key(ticket, known is not None) if ticket else _page(*expired)
+        return signed_in(code, database.find_or_create_player(provider, provider_user_id, display_name, email))
+
+    def ask_key(ticket: str, known: bool = False, refused: bool = False) -> HTMLResponse:
+        why = "Your account has no testing key that is still good." if known else "BlockQuest is open to invited testers only."
+        page = _page(
+            "Your testing key",
+            ("<p><b>That key isn't good.</b> Check it for typing mistakes. Each key works for one account only.</p>" if refused else f"<p>{why}</p>")
+            + "<p>Enter the key you were given. You need it only this once.</p><form method='post' action='/auth/key'>"
+            f"<input type='hidden' name='ticket' value='{html.escape(ticket)}'>"
+            "<input name='key' required autofocus maxlength='40' size='24' autocomplete='off' spellcheck='false' "
+            "placeholder='BQ-XXXXX-XXXXX-XXXXX'> <button>Continue</button></form>",
+            400 if refused else 200,
+        )
+        set_cookie(page, ticket_cookie, ticket)
+        return page
+
+    def signed_in(code: str, player: dict[str, Any]) -> HTMLResponse:
         if player["banned"]:
             database.fail_login(code, "This account can't sign in.")
             return _page("Sign-in refused", "<p>This account can't sign in.</p>", 403)
@@ -199,6 +234,20 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         return _page("Signed in", f"<p>You're signed in as <b>{name}</b>. Close this tab and return to BlockQuest.</p>")
 
     expired = ("Sign-in expired", "<p>This sign-in has expired. Start again from the game.</p>", 400)
+
+    @app.post("/auth/key", response_model=None, dependencies=[Depends(page_limit)])
+    async def auth_key(request: Request) -> HTMLResponse:
+        ticket, key = await read_form(request, "ticket", "key")
+        if not ticket or not same(request.cookies.get(ticket_cookie), ticket):
+            return _page("Sign-in stopped", "<p>Your browser must accept cookies for this page. Start again from the game.</p>", 400)
+        result, code, player = database.redeem_testing_key(ticket, key)
+        if result == "expired" or (result == "ok" and player is None):
+            return _page(*expired)
+        if result == "refused":
+            return ask_key(ticket, refused=True)
+        page = signed_in(code, player)
+        page.delete_cookie(ticket_cookie, path="/", secure=secure, httponly=True, samesite="lax")
+        return page
 
     @app.get("/auth/{provider}/start", response_model=None, dependencies=[Depends(page_limit)])
     def auth_start(
@@ -244,13 +293,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     async def auth_confirmed(provider: str, request: Request) -> RedirectResponse | HTMLResponse:
         if provider not in ("google", "github", "discord") or provider not in cfg.enabled_providers():
             raise HTTPException(status_code=404, detail=f"Provider '{provider}' is not enabled")
-        body = b""
-        async for part in request.stream():
-            body += part
-            if len(body) > 1024:
-                raise HTTPException(status_code=413, detail="Too long")
-        fields = parse_qs(body.decode("ascii", "replace"))
-        login, key = (fields.get(name, [""])[0] for name in ("login", "key"))
+        login, key = await read_form(request, "login", "key")
         if not key or not same(request.cookies.get(confirm_cookie), key):
             return _page("Sign-in stopped", "<p>Your browser must accept cookies for this page. Start again from the game.</p>", 400)
         if not database.pending_login(login, provider):
@@ -289,6 +332,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     def dev_login(body: DevLoginRequest) -> dict[str, object]:
         if not cfg.allow_dev_login:
             raise HTTPException(status_code=404, detail="Dev login is disabled")
+        known = database.find_player("dev", body.user_id)
+        if cfg.require_testing_key and not (known and (known["banned"] or known["has_key"])):
+            raise HTTPException(status_code=403, detail="This account needs a testing key: sign in in the browser")
         player = database.find_or_create_player("dev", body.user_id, body.display_name)
         if player["banned"]:
             raise HTTPException(status_code=403, detail="Account is banned")
@@ -367,7 +413,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         body: ValidateTokenRequest,
         _server_id: str = Depends(require_server),
     ) -> dict[str, object]:
-        session = database.check_session(body.token)
+        session = database.check_session(body.token, need_key=cfg.require_testing_key)
         if not session["valid"]:
             return {"valid": False, "reason": session["reason"]}
         return {

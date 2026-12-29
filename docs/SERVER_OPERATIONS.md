@@ -265,3 +265,25 @@ publish a security notice.
 `/etc/blockquest.env`. **A leaked OAuth secret:** make a new one with the provider and update
 `.env`. Signing everyone out: delete the `sessions` rows in `master.db` with the Master Server
 stopped.
+
+## 8. Who may play: testing keys
+
+Until you open the game to everyone, a new player needs a testing key: the page in their browser asks for it, once,
+the first time they sign in. Each key works for one account. From a Windows PC, in `code`:
+
+```powershell
+scripts\testing_keys.ps1 you@play.yourdomain.com new -Label "First testers"
+scripts\testing_keys.ps1 you@play.yourdomain.com list -Only used
+scripts\testing_keys.ps1 you@play.yourdomain.com revoke 3-042
+```
+
+- `new` makes a block of 100 (`-Count N` for another number) and saves it in `testing_keys\` beside `code\`, a line
+  for each: its number and the key. **That file is the only place they are written down:** the server keeps hashes.
+  Give each person one line, and note who got which number.
+- `list` shows each key's number, whether it's free, used or revoked, and whose account it is.
+- `revoke` takes the numbers, or the keys themselves, several with commas. The account is signed out and can't come
+  back without a new key; its characters stay. Somebody playing at that moment stays until they leave: `/kick` them
+  ([MODERATION.md](MODERATION.md)).
+- Somebody who signs in with Discord one day and Google the next has two accounts, so they need two keys.
+
+To open the game to everyone, put `REQUIRE_TESTING_KEY=false` into `/opt/bq-master/.env` and restart `bq-master`.

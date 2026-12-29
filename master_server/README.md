@@ -74,6 +74,23 @@ The game signs players in with a login code, so it never handles a provider pass
 
 A code lasts `LOGIN_CODE_TTL_SECONDS` (300); a session lasts `SESSION_TTL_DAYS` (30). With `ALLOW_DEV_LOGIN=true`, the `dev` provider's page is a form asking for a name: handy for local testing, never for a public server.
 
+## Testing Keys
+
+Until the game is open to everyone, only people with a testing key may play. That is so on every server unless `.env` has `REQUIRE_TESTING_KEY=false`; with `ALLOW_DEV_LOGIN=true` it's off unless `.env` has `REQUIRE_TESTING_KEY=true`.
+
+- Somebody who signs in for the first time is asked for their key on the page that the provider brings them back to. Before that there is no account and no session. The game needs nothing for it: it waits, 15 minutes instead of 5.
+- **One key, one account, for ever.** The next sign-ins ask for nothing. Signing in with another provider is another account, so it needs another key.
+- **Revoking** a key signs its account out, and `POST /auth/validate` refuses it (`invalid`). The account and its characters stay, and a new key opens it again. Somebody playing at that moment stays until they leave.
+- Accounts from before the keys need one too.
+
+```powershell
+python manage_keys.py new --count 100 --label "First testers"   # prints them once: only hashes are kept
+python manage_keys.py list --used                               # who has which; --free, --revoked, --block 3
+python manage_keys.py revoke 3-042                              # by number, or the key itself
+```
+
+From a PC, against a server: `scripts/testing_keys.ps1` (`code/docs/SERVER_OPERATIONS.md`, section 8).
+
 ## Enabling Google, GitHub & Discord
 
 1. Make an OAuth app with each provider, with the redirect (callback) URL `BASE_URL/auth/{provider}/callback`:

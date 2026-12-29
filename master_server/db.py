@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import sqlite3
 import time
@@ -84,6 +85,31 @@ CREATE TABLE IF NOT EXISTS servers (
     content_hash   TEXT NOT NULL DEFAULT ''
 );
 
+-- Testing keys (manage_keys.py): who may play before the game is open to everyone. A key is good for one
+-- account, for ever: revoked, it's used up too.
+CREATE TABLE IF NOT EXISTS testing_keys (
+    block      INTEGER NOT NULL,
+    number     INTEGER NOT NULL,
+    key_hash   TEXT NOT NULL UNIQUE,
+    label      TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    player_id  TEXT REFERENCES players(player_id) ON DELETE SET NULL,
+    used_at    INTEGER,
+    revoked_at INTEGER,
+    PRIMARY KEY (block, number)
+);
+CREATE INDEX IF NOT EXISTS testing_keys_player ON testing_keys(player_id);
+
+-- Somebody signed in with their provider who has no key yet: the page is asking for it. No account so far.
+CREATE TABLE IF NOT EXISTS key_tickets (
+    ticket_hash      TEXT PRIMARY KEY,
+    login_code       TEXT NOT NULL UNIQUE REFERENCES login_codes(code) ON DELETE CASCADE,
+    provider         TEXT NOT NULL,
+    provider_user_id TEXT NOT NULL,
+    display_name     TEXT NOT NULL,
+    email            TEXT
+);
+
 -- The newest version of the game (manage_release.py): one row, or none before the first.
 CREATE TABLE IF NOT EXISTS client_release (
     id           INTEGER PRIMARY KEY CHECK (id = 1),
@@ -101,6 +127,25 @@ MAX_LOGIN_CODES = 20_000  # sign-ins waiting at once, from everybody together
 def hash_secret(raw: str) -> str:
     """Hash a session token or server secret with SHA-256 before storing."""
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+KEY_LETTERS = "ABCDEFGHJKMNPQRSTVWXYZ23456789"  # none that look alike: no 0 O, 1 I L or U
+
+
+def new_testing_key() -> str:
+    """BQ-XXXXX-XXXXX-XXXXX: about 73 bits, so nobody finds one by guessing."""
+    return "BQ-" + "-".join("".join(secrets.choice(KEY_LETTERS) for _ in range(5)) for _ in range(3))
+
+
+def clean_testing_key(typed: str) -> str:
+    """The key as it was made, however it was typed or pasted. "" when it can't be one."""
+    text = "".join(c for c in typed.upper() if c.isascii() and c.isalnum())
+    if len(text) != 17 or not text.startswith("BQ"):
+        return ""
+    return f"BQ-{text[2:7]}-{text[7:12]}-{text[12:]}"
+
+
+HAS_KEY_SQL = "EXISTS (SELECT 1 FROM testing_keys k WHERE k.player_id = p.player_id AND k.revoked_at IS NULL)"
 
 
 def now_unix() -> int:
@@ -150,55 +195,74 @@ class Database:
         display_name: str,
         email: str | None = None,
     ) -> dict[str, Any]:
-        ts = now_unix()
-        clean_name = (display_name or "Player").strip()[:32] or "Player"
+        with self.connect() as conn:
+            return self._find_or_create_player(conn, provider, provider_user_id, display_name, email)
+
+    def find_player(self, provider: str, provider_user_id: str) -> dict[str, Any] | None:
+        """The account, if there is one, and whether it has a testing key that is still good."""
         with self.connect() as conn:
             row = conn.execute(
-                """
-                SELECT p.player_id, p.display_name, p.banned
+                f"""
+                SELECT p.player_id, p.display_name, p.banned, {HAS_KEY_SQL} AS has_key
                 FROM player_identities i
                 JOIN players p ON p.player_id = i.player_id
                 WHERE i.provider = ? AND i.provider_user_id = ?
                 """,
                 (provider, provider_user_id),
             ).fetchone()
+            return dict(row) if row else None
 
-            if row:
+    def _find_or_create_player(
+        self, conn: sqlite3.Connection, provider: str, provider_user_id: str, display_name: str, email: str | None
+    ) -> dict[str, Any]:
+        ts = now_unix()
+        clean_name = (display_name or "Player").strip()[:32] or "Player"
+        row = conn.execute(
+            """
+            SELECT p.player_id, p.display_name, p.banned
+            FROM player_identities i
+            JOIN players p ON p.player_id = i.player_id
+            WHERE i.provider = ? AND i.provider_user_id = ?
+            """,
+            (provider, provider_user_id),
+        ).fetchone()
+
+        if row:
+            conn.execute(
+                "UPDATE players SET last_login_at = ? WHERE player_id = ?",
+                (ts, row["player_id"]),
+            )
+            if email:
                 conn.execute(
-                    "UPDATE players SET last_login_at = ? WHERE player_id = ?",
-                    (ts, row["player_id"]),
+                    "UPDATE player_identities SET email = ? WHERE provider = ? AND provider_user_id = ?",
+                    (email, provider, provider_user_id),
                 )
-                if email:
-                    conn.execute(
-                        "UPDATE player_identities SET email = ? WHERE provider = ? AND provider_user_id = ?",
-                        (email, provider, provider_user_id),
-                    )
-                return {
-                    "player_id": row["player_id"],
-                    "display_name": row["display_name"],
-                    "banned": bool(row["banned"]),
-                }
-
-            player_id = f"p_{uuid.uuid4().hex}"
-            conn.execute(
-                """
-                INSERT INTO players (player_id, display_name, created_at, last_login_at, banned)
-                VALUES (?, ?, ?, ?, 0)
-                """,
-                (player_id, clean_name, ts, ts),
-            )
-            conn.execute(
-                """
-                INSERT INTO player_identities (provider, provider_user_id, player_id, email)
-                VALUES (?, ?, ?, ?)
-                """,
-                (provider, provider_user_id, player_id, email),
-            )
             return {
-                "player_id": player_id,
-                "display_name": clean_name,
-                "banned": False,
+                "player_id": row["player_id"],
+                "display_name": row["display_name"],
+                "banned": bool(row["banned"]),
             }
+
+        player_id = f"p_{uuid.uuid4().hex}"
+        conn.execute(
+            """
+            INSERT INTO players (player_id, display_name, created_at, last_login_at, banned)
+            VALUES (?, ?, ?, ?, 0)
+            """,
+            (player_id, clean_name, ts, ts),
+        )
+        conn.execute(
+            """
+            INSERT INTO player_identities (provider, provider_user_id, player_id, email)
+            VALUES (?, ?, ?, ?)
+            """,
+            (provider, provider_user_id, player_id, email),
+        )
+        return {
+            "player_id": player_id,
+            "display_name": clean_name,
+            "banned": False,
+        }
 
     # ---- Sessions ----
 
@@ -221,16 +285,16 @@ class Database:
         result = self.check_session(raw_token)
         return result if result.get("valid") else None
 
-    def check_session(self, raw_token: str) -> dict[str, Any]:
+    def check_session(self, raw_token: str, need_key: bool = False) -> dict[str, Any]:
         """Like validate_session, but says why a token is refused (Stage 16): reason is
-        "expired", "banned" or "invalid"."""
+        "expired", "banned" or "invalid". need_key: only accounts with a testing key count."""
         if not raw_token:
             return {"valid": False, "reason": "invalid"}
         ts = now_unix()
         with self.connect() as conn:
             row = conn.execute(
-                """
-                SELECT s.player_id, s.expires_at, p.display_name, p.banned
+                f"""
+                SELECT s.player_id, s.expires_at, p.display_name, p.banned, {HAS_KEY_SQL} AS has_key
                 FROM sessions s
                 JOIN players p ON p.player_id = s.player_id
                 WHERE s.token_hash = ?
@@ -244,6 +308,8 @@ class Database:
                 return {"valid": False, "reason": "expired"}
             if row["banned"]:
                 return {"valid": False, "reason": "banned"}
+            if need_key and not row["has_key"]:
+                return {"valid": False, "reason": "invalid"}
             return {
                 "valid": True,
                 "player_id": row["player_id"],
@@ -316,10 +382,12 @@ class Database:
 
     def pending_login_any(self, code: str) -> bool:
         with self.connect() as conn:
-            row = conn.execute(
-                "SELECT expires_at FROM login_codes WHERE code = ? AND status = 'pending'", (code,)
-            ).fetchone()
-            return bool(row) and row["expires_at"] > now_unix()
+            return self._waiting(conn, code)
+
+    @staticmethod
+    def _waiting(conn: sqlite3.Connection, code: str) -> bool:
+        row = conn.execute("SELECT expires_at FROM login_codes WHERE code = ? AND status = 'pending'", (code,)).fetchone()
+        return bool(row) and row["expires_at"] > now_unix()
 
     def poll_login(self, code: str, poll_key: str) -> dict[str, Any] | None:
         """None for an unknown code or the wrong key. A finished or failed sign-in is handed over
@@ -367,6 +435,107 @@ class Database:
                 return None
             conn.execute("DELETE FROM oauth_logins WHERE oauth_state = ?", (oauth_state,))
             return row["login_code"] if row["expires_at"] > now_unix() else None
+
+    # ---- Testing Keys ----
+
+    def add_testing_keys(self, count: int, label: str = "") -> list[tuple[str, str]]:
+        """A new block of keys: (name such as "3-042", key). Only their hashes are kept."""
+        ts = now_unix()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            block = conn.execute("SELECT COALESCE(MAX(block), 0) + 1 FROM testing_keys").fetchone()[0]
+            keys = [(number, new_testing_key()) for number in range(1, count + 1)]
+            conn.executemany(
+                "INSERT INTO testing_keys (block, number, key_hash, label, created_at) VALUES (?, ?, ?, ?, ?)",
+                [(block, number, hash_secret(key), label, ts) for number, key in keys],
+            )
+            return [(f"{block}-{number:03}", key) for number, key in keys]
+
+    def list_testing_keys(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT k.block, k.number, k.label, k.created_at, k.used_at, k.revoked_at, p.display_name,
+                       (SELECT GROUP_CONCAT(i.provider, ', ') FROM player_identities i WHERE i.player_id = k.player_id) AS provider
+                FROM testing_keys k
+                LEFT JOIN players p ON p.player_id = k.player_id
+                ORDER BY k.block, k.number
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def revoke_testing_key(self, key_or_name: str) -> dict[str, Any] | None:
+        """Takes a key back and signs its account out. The account and its characters stay. None for one that
+        isn't there; "already" when it was revoked before."""
+        name = re.fullmatch(r"(\d{1,6})-(\d{1,6})", key_or_name.strip())
+        where, args = ("block = ? AND number = ?", (int(name[1]), int(name[2]))) if name else (
+            "key_hash = ?", (hash_secret(clean_testing_key(key_or_name)),))
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                f"""
+                SELECT k.block, k.number, k.player_id, k.revoked_at, p.display_name
+                FROM testing_keys k LEFT JOIN players p ON p.player_id = k.player_id WHERE {where}
+                """,
+                args,
+            ).fetchone()
+            if not row:
+                return None
+            if row["revoked_at"] is None:
+                conn.execute(
+                    "UPDATE testing_keys SET revoked_at = ? WHERE block = ? AND number = ?",
+                    (now_unix(), row["block"], row["number"]),
+                )
+                if row["player_id"]:
+                    conn.execute("DELETE FROM sessions WHERE player_id = ?", (row["player_id"],))
+            return {
+                "name": f"{row['block']}-{row['number']:03}",
+                "account": row["display_name"],
+                "already": row["revoked_at"] is not None,
+            }
+
+    def create_key_ticket(self, login_code: str, provider: str, provider_user_id: str, display_name: str, email: str | None) -> str | None:
+        """What the browser holds while its page asks for the key. None when the sign-in has expired."""
+        ticket = secrets.token_urlsafe(24)
+        with self.connect() as conn:
+            if not self._waiting(conn, login_code):
+                return None
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO key_tickets (ticket_hash, login_code, provider, provider_user_id, display_name, email)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (hash_secret(ticket), login_code, provider, provider_user_id, display_name, email),
+            )
+        return ticket
+
+    def redeem_testing_key(self, ticket: str, typed: str) -> tuple[str, str, dict[str, Any] | None]:
+        """The key typed for a ticket: (result, login code, player). The result is "ok"; "expired"; or "refused", for a
+        key that is wrong, used or revoked: the page doesn't say which."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")  # two people with one key: the first gets it
+            row = conn.execute("SELECT * FROM key_tickets WHERE ticket_hash = ?", (hash_secret(ticket),)).fetchone()
+            if not row or not self._waiting(conn, row["login_code"]):
+                return "expired", "", None
+            key_hash = hash_secret(clean_testing_key(typed))
+            free = conn.execute(
+                "SELECT 1 FROM testing_keys WHERE key_hash = ? AND player_id IS NULL AND used_at IS NULL AND revoked_at IS NULL",
+                (key_hash,),
+            ).fetchone()
+            if not free:
+                return "refused", row["login_code"], None
+            player = self._find_or_create_player(conn, row["provider"], row["provider_user_id"], row["display_name"], row["email"])
+            # One key at a time, so that revoking it is enough. Two tabs open? The second key stays free.
+            has_key = conn.execute(
+                "SELECT 1 FROM testing_keys WHERE player_id = ? AND revoked_at IS NULL", (player["player_id"],)
+            ).fetchone()
+            if not has_key:
+                conn.execute(
+                    "UPDATE testing_keys SET player_id = ?, used_at = ? WHERE key_hash = ?",
+                    (player["player_id"], now_unix(), key_hash),
+                )
+            conn.execute("DELETE FROM key_tickets WHERE ticket_hash = ?", (hash_secret(ticket),))
+            return "ok", row["login_code"], player
 
     # ---- Approved Server Keys ----
 
