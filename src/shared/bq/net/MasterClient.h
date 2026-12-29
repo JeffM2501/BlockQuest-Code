@@ -171,7 +171,8 @@ struct MasterLoginStart
 {
     bool ok = false;
     std::string code;
-    std::string pollKey; // only this game knows it: the browser sees the code alone
+    std::string userCode; // short, on the browser's page too: the player sees that they belong together ("" from an older Master Server)
+    std::string pollKey;  // only this game knows it: the browser sees the code alone
     std::string url;
     i64 expiresAt = 0;
     int pollSeconds = 2;

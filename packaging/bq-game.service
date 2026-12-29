@@ -21,5 +21,36 @@ RestartSec=5
 KillSignal=SIGINT
 TimeoutStopSec=60
 
+# If a player ever broke into the server: it can write in /var/lib/blockquest and nowhere else, has no rights of
+# root to win back, and sees neither the Master Server's secrets nor people's files.
+StateDirectory=blockquest
+StateDirectoryMode=0750
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=-/var/lib/bq-master -/opt/bq-master/.env -/etc/blockquest.env -/var/backups
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RemoveIPC=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+TasksMax=512
+
 [Install]
 WantedBy=multi-user.target

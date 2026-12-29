@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sqlite3
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -11,10 +12,13 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from fastapi.testclient import TestClient
 
+import main
 import manage_release
 from config import Settings
 from db import Database, now_unix
+from guard import RateLimit, address_key
 from main import create_app
+from oauth import OAuthUser
 from release_info import check_release
 
 
@@ -121,10 +125,10 @@ def test_login_code_refusals(tmp_path: Path) -> None:
     assert client.get("/auth/github/callback?code=abc&state=nope").status_code == 404  # not enabled here
 
 
-def test_discord_is_a_provider_when_configured(tmp_path: Path) -> None:
+def make_provider_client(tmp_path: Path, base_url: str = "https://auth.test") -> tuple[TestClient, Database]:
     db = Database(str(tmp_path / "d.db"))
     settings = Settings(
-        base_url="http://127.0.0.1:8080",
+        base_url=base_url,
         db_path=str(tmp_path / "d.db"),
         session_ttl_days=30,
         heartbeat_timeout_seconds=90,
@@ -137,20 +141,97 @@ def test_discord_is_a_provider_when_configured(tmp_path: Path) -> None:
         discord_client_id="123",
         discord_client_secret="shh",
     )
-    client = TestClient(create_app(settings=settings, db=db))
+    return TestClient(create_app(settings=settings, db=db), base_url=base_url, follow_redirects=False), db
+
+
+def confirm(client: TestClient, login: dict):
+    """The player presses the button of the page."""
+    page = client.get(f"/auth/discord/start?login={login['code']}")
+    assert page.status_code == 200
+    key = re.search(r"name='key' value='([^']+)'", page.text)[1]
+    return client.post("/auth/discord/start", data={"login": login["code"], "key": key})
+
+
+def test_discord_is_a_provider_when_configured(tmp_path: Path) -> None:
+    client, db = make_provider_client(tmp_path)
     assert client.get("/auth/providers").json() == {"providers": ["discord"]}
     login = start_login(client, "discord")
-    resp = client.get(f"/auth/discord/start?login={login['code']}", follow_redirects=False)
-    assert resp.status_code == 302
+    resp = confirm(client, login)
+    assert resp.status_code == 303
     target = urlparse(resp.headers["location"])
     assert target.hostname == "discord.com"
     qs = parse_qs(target.query)
     assert qs["client_id"] == ["123"]
     assert qs["scope"] == ["identify"]
-    assert qs["redirect_uri"] == ["http://127.0.0.1:8080/auth/discord/callback"]
+    assert qs["redirect_uri"] == ["https://auth.test/auth/discord/callback"]
     # The state is good once, and names this login.
     assert db.consume_oauth_login(qs["state"][0], "discord") == login["code"]
     assert db.consume_oauth_login(qs["state"][0], "discord") is None
+
+
+def test_a_sign_in_link_cannot_steal_an_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Someone starts a sign-in and sends its link to a player, hoping to be signed in as them."""
+
+    async def exchange(provider: str, code: str, cfg: Settings) -> OAuthUser:
+        return OAuthUser(provider, "42", "Victim")
+
+    monkeypatch.setattr(main, "exchange_code_for_user", exchange)
+    attacker, db = make_provider_client(tmp_path)
+    victim = TestClient(attacker.app, base_url="https://auth.test", follow_redirects=False)
+    login = start_login(attacker, "discord")
+
+    # The game's own link asks first, showing the game's code, and leads nowhere by itself.
+    page = victim.get(f"/auth/discord/start?login={login['code']}")
+    assert page.status_code == 200
+    assert re.fullmatch(r"[A-Z2-7]{4}-[A-Z2-7]{4}", login["userCode"])
+    assert login["userCode"] in page.text
+    assert page.headers["x-frame-options"] == "DENY"
+    cookie = page.headers["set-cookie"]
+    assert cookie.startswith("__Host-bq_confirm=")
+    assert all(word in cookie for word in ("HttpOnly", "Secure", "SameSite=lax", "Path=/"))
+    # Another site can't press the button: it doesn't know the key.
+    for key in ("", "x" * 32):
+        assert victim.post("/auth/discord/start", data={"login": login["code"], "key": key}).status_code == 400
+    assert victim.post("/auth/discord/start", content=b"x" * 5000).status_code == 413
+
+    # The attacker presses it themself and sends the provider's link instead: another browser can't finish it.
+    state = parse_qs(urlparse(confirm(attacker, login).headers["location"]).query)["state"][0]
+    stopped = victim.get(f"/auth/discord/callback?code=abc&state={state}")
+    assert stopped.status_code == 400
+    assert "wasn't started in this browser" in stopped.text
+    assert poll(attacker, login["code"], login["pollKey"]).json() == {"status": "pending"}
+
+    # The browser that agreed can.
+    assert attacker.get(f"/auth/discord/callback?code=abc&state={state}").status_code == 200
+    assert poll(attacker, login["code"], login["pollKey"]).json()["status"] == "done"
+
+
+def test_public_requests_are_limited(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _ = make_provider_client(tmp_path)
+    codes = [client.post("/auth/login/start", json={"provider": "discord"}).status_code for _ in range(25)]
+    assert codes == [200] * 20 + [429] * 5
+    # A game that polls as often as it's told to never meets the limit.
+    assert client.app.state.limits[2].limit >= 4 * 60 / 2
+
+    client, _ = make_provider_client(tmp_path)
+    monkeypatch.setattr("db.MAX_LOGIN_CODES", 20)
+    assert client.post("/auth/login/start", json={"provider": "discord"}).status_code == 503
+
+    now = [0.0]
+    limit = RateLimit(2, window=60, max_keys=3, clock=lambda: now[0])
+    assert [limit.allow("a") for _ in range(3)] == [True, True, False]
+    assert limit.allow("b") and limit.allow("c") and not limit.allow("d")  # full: strangers wait
+    now[0] = 60.0
+    assert limit.allow("d") and limit.allow("a")
+    assert address_key("2001:db8::1") == address_key("2001:db8::ffff") != address_key("2001:db8:0:1::1")
+    assert address_key("::ffff:1.2.3.4") == address_key("1.2.3.4") != address_key("1.2.3.5")
+
+
+def test_documentation_is_for_development(tmp_path: Path) -> None:
+    client, _ = make_provider_client(tmp_path)
+    assert [client.get(p).status_code for p in ("/docs", "/redoc", "/openapi.json")] == [404] * 3
+    dev, _ = make_test_client(tmp_path)
+    assert dev.get("/docs").status_code == 200
 
 
 def test_server_registration_and_token_validation(tmp_path: Path) -> None:

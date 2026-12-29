@@ -7,14 +7,16 @@ Run locally:
 from __future__ import annotations
 
 import html
-from urllib.parse import urlencode
+import secrets
+from urllib.parse import parse_qs, urlencode
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from config import Settings, load_settings
 from db import Database
+from guard import RateLimit, user_code
 from oauth import build_authorize_url, exchange_code_for_user
 
 
@@ -82,7 +84,7 @@ def _page(title: str, message: str, status_code: int = 200) -> HTMLResponse:
         "<!DOCTYPE html><html><head><meta charset='utf-8'><title>BlockQuest</title>"
         "<style>body{font-family:sans-serif;background:#2a2620;color:#eee;display:flex;"
         "justify-content:center;padding-top:15vh}main{max-width:32em}h1{color:#e0b64a}"
-        "input,button{font-size:1em;padding:.4em}</style></head><body><main>"
+        "input,button{font-size:1em;padding:.4em}.code{font:bold 2em monospace;letter-spacing:.1em}</style></head><body><main>"
         f"<h1>{html.escape(title)}</h1>{message}</main></body></html>"
     )
     return HTMLResponse(body, status_code=status_code)
@@ -92,9 +94,40 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     cfg = settings or load_settings()
     database = db or Database(cfg.db_path)
 
-    app = FastAPI(title="BlockQuest Master Server", version="0.1.0")
+    # The interactive documentation is for development.
+    docs = {} if cfg.allow_dev_login else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    app = FastAPI(title="BlockQuest Master Server", version="0.1.0", **docs)
     app.state.settings = cfg
     app.state.db = database
+
+    # What anyone may call without an account, per address and minute. A game polls 30 times a minute.
+    start_limit, page_limit, poll_limit = RateLimit(20), RateLimit(60), RateLimit(240)
+    app.state.limits = (start_limit, page_limit, poll_limit)
+
+    # The browser that confirmed a sign-in is the only one that may finish it: these cookies say so. With the
+    # __Host- prefix, no other site under the same domain can set them.
+    secure = cfg.base_url.startswith("https://")
+    confirm_cookie, state_cookie = (("__Host-" if secure else "") + name for name in ("bq_confirm", "bq_state"))
+
+    def set_cookie(response: Response, name: str, value: str) -> None:
+        response.set_cookie(name, value, max_age=600, path="/", secure=secure, httponly=True, samesite="lax")
+
+    def same(a: str | None, b: str) -> bool:
+        return bool(a) and secrets.compare_digest(a.encode(), b.encode())
+
+    @app.middleware("http")
+    async def safe_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.url.path.startswith("/auth/"):
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            # Nobody can put the pages in a frame, or have them run or load anything.
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"
+            )
+        return response
 
     def require_server(authorization: str | None = Header(default=None)) -> str:
         secret = _extract_bearer(authorization)
@@ -128,21 +161,27 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     # ---- Client Sign-in (login code + browser + polling; Stage 16 milestone 5) ----
     # The game asks for a login code, opens the browser at its URL, and polls with its poll key
     # (which never leaves the game) until the sign-in is done, failed or expired.
+    # Anyone can start a sign-in and send somebody else its URL. So the page asks first, showing the code
+    # that only the player's own game shows too, and the provider's answer counts only in the browser that agreed.
 
-    @app.post("/auth/login/start")
+    @app.post("/auth/login/start", dependencies=[Depends(start_limit)])
     def login_start(body: LoginStartRequest) -> dict[str, object]:
         if body.provider not in cfg.enabled_providers():
             raise HTTPException(status_code=404, detail=f"Provider '{body.provider}' is not enabled")
-        code, poll_key, expires_at = database.start_login(body.provider, cfg.login_code_ttl_seconds)
+        started = database.start_login(body.provider, cfg.login_code_ttl_seconds)
+        if started is None:
+            raise HTTPException(status_code=503, detail="Too many sign-ins at once", headers={"Retry-After": "60"})
+        code, poll_key, expires_at = started
         return {
             "code": code,
+            "userCode": user_code(code),
             "pollKey": poll_key,
             "url": f"{cfg.base_url}/auth/{body.provider}/start?{urlencode({'login': code})}",
             "expiresAt": expires_at,
             "pollSeconds": 2,
         }
 
-    @app.post("/auth/login/poll")
+    @app.post("/auth/login/poll", dependencies=[Depends(poll_limit)])
     def login_poll(body: LoginPollRequest) -> dict[str, object]:
         result = database.poll_login(body.code, body.poll_key)
         if result is None:
@@ -159,17 +198,19 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         name = html.escape(player["display_name"])
         return _page("Signed in", f"<p>You're signed in as <b>{name}</b>. Close this tab and return to BlockQuest.</p>")
 
-    @app.get("/auth/{provider}/start", response_model=None)
+    expired = ("Sign-in expired", "<p>This sign-in has expired. Start again from the game.</p>", 400)
+
+    @app.get("/auth/{provider}/start", response_model=None, dependencies=[Depends(page_limit)])
     def auth_start(
         provider: str,
         login: str = Query(..., min_length=8, max_length=64),
         dev_user: str | None = Query(default=None, min_length=1, max_length=64),
         dev_name: str | None = Query(default=None, min_length=1, max_length=32),
-    ) -> RedirectResponse | HTMLResponse:
+    ) -> HTMLResponse:
         if provider not in cfg.enabled_providers():
             raise HTTPException(status_code=404, detail=f"Provider '{provider}' is not enabled")
         if not database.pending_login(login, provider):
-            return _page("Sign-in expired", "<p>This sign-in has expired. Start again from the game.</p>", 400)
+            return _page(*expired)
 
         if provider == "dev":
             # Dev servers: a name is enough (ALLOW_DEV_LOGIN).
@@ -184,20 +225,57 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
                 return _page("Sign in", form)
             return finish(login, "dev", dev_user, dev_name or dev_user)
 
-        oauth_state = database.create_oauth_login(provider, login)
-        return RedirectResponse(url=build_authorize_url(provider, oauth_state, cfg), status_code=302)
+        # The form's key is also in a cookie, so another site can't press the button for the player.
+        key = secrets.token_urlsafe(24)
+        name = {"github": "GitHub"}.get(provider, provider.title())
+        page = _page(
+            "Is this your game?",
+            f"<p>BlockQuest on your computer should show this code:</p><p class='code'>{user_code(login)}</p>"
+            f"<form method='post' action='/auth/{html.escape(provider)}/start'>"
+            f"<input type='hidden' name='login' value='{html.escape(login)}'><input type='hidden' name='key' value='{key}'>"
+            f"<button>Yes, sign in with {html.escape(name)}</button></form>"
+            "<p><b>Did someone send you this page, or is the code different? Close it.</b> "
+            "Going on would let them play as you.</p>",
+        )
+        set_cookie(page, confirm_cookie, key)
+        return page
 
-    @app.get("/auth/{provider}/callback")
+    @app.post("/auth/{provider}/start", response_model=None, dependencies=[Depends(page_limit)])
+    async def auth_confirmed(provider: str, request: Request) -> RedirectResponse | HTMLResponse:
+        if provider not in ("google", "github", "discord") or provider not in cfg.enabled_providers():
+            raise HTTPException(status_code=404, detail=f"Provider '{provider}' is not enabled")
+        body = b""
+        async for part in request.stream():
+            body += part
+            if len(body) > 1024:
+                raise HTTPException(status_code=413, detail="Too long")
+        fields = parse_qs(body.decode("ascii", "replace"))
+        login, key = (fields.get(name, [""])[0] for name in ("login", "key"))
+        if not key or not same(request.cookies.get(confirm_cookie), key):
+            return _page("Sign-in stopped", "<p>Your browser must accept cookies for this page. Start again from the game.</p>", 400)
+        if not database.pending_login(login, provider):
+            return _page(*expired)
+        oauth_state = database.create_oauth_login(provider, login)
+        response = RedirectResponse(url=build_authorize_url(provider, oauth_state, cfg), status_code=303)
+        response.delete_cookie(confirm_cookie, path="/", secure=secure, httponly=True, samesite="lax")
+        set_cookie(response, state_cookie, oauth_state)
+        return response
+
+    @app.get("/auth/{provider}/callback", dependencies=[Depends(page_limit)])
     async def auth_callback(
+        request: Request,
         provider: str,
         code: str = Query(..., min_length=1),
         state: str = Query(..., min_length=1),
     ) -> HTMLResponse:
         if provider not in ("google", "github", "discord") or provider not in cfg.enabled_providers():
             raise HTTPException(status_code=404, detail=f"Provider '{provider}' is not enabled")
+        # Another browser than the one that agreed: someone was sent the provider's link.
+        if not same(request.cookies.get(state_cookie), state):
+            return _page("Sign-in stopped", "<p>This sign-in wasn't started in this browser. Start again from the game.</p>", 400)
         login = database.consume_oauth_login(state, provider)
         if not login:
-            return _page("Sign-in expired", "<p>This sign-in has expired. Start again from the game.</p>", 400)
+            return _page(*expired)
         try:
             user = await exchange_code_for_user(provider, code, cfg)
         except Exception:  # the provider refused the code, or couldn't be reached

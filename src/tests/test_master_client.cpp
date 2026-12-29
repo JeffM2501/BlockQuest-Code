@@ -217,12 +217,17 @@ TEST_CASE("MasterClient API: signing in with a login code, and the listed server
         if (req.url == "http://m.test/auth/login/start")
         {
             const json j = json::parse(req.body);
+            if (j.value("provider", "") == "discord")
+            {
+                res.statusCode = 429;
+                return res;
+            }
             if (j.value("provider", "") != "github")
             {
                 res.statusCode = 404;
                 return res;
             }
-            res.body = R"({"code":"c0de1234","pollKey":"secretpollkey_abcdefgh","url":"http://m.test/auth/github/start?login=c0de1234","expiresAt":4102444800,"pollSeconds":2})";
+            res.body = R"({"code":"c0de1234","userCode":"K7QX-2M4P","pollKey":"secretpollkey_abcdefgh","url":"http://m.test/auth/github/start?login=c0de1234","expiresAt":4102444800,"pollSeconds":2})";
             return res;
         }
         if (req.url == "http://m.test/auth/login/poll")
@@ -256,6 +261,8 @@ TEST_CASE("MasterClient API: signing in with a login code, and the listed server
     CHECK(start.url == "http://m.test/auth/github/start?login=c0de1234");
     CHECK(start.url.find(start.pollKey) == std::string::npos);
     CHECK(start.pollSeconds == 2);
+    CHECK(start.userCode == "K7QX-2M4P");
+    CHECK(masterLoginStart("http://m.test", "discord", fakeHttp).error.find("Wait a minute") != std::string::npos);
 
     MasterLoginPoll r;
     for (int i = 0; i < 5; ++i)

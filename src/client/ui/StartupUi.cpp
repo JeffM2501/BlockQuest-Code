@@ -458,7 +458,8 @@ void ClientApp::startBrowserLogin(const std::string& provider)
     // --no-browser (Dev, tests): the page's address in the log instead.
     if (m_cli.has("no-browser")) BQ_LOG_INFO("client", "sign-in page: {}", start.url);
     else if (!SDL_OpenURL(start.url.c_str())) BQ_LOG_WARN("client", "couldn't open the browser: {}", SDL_GetError());
-    m_startup.loginStatus = std::format("Finish signing in with {} in your browser. Waiting...", providerName(provider));
+    m_startup.loginStatus = start.userCode.empty() ? std::format("Finish signing in with {} in your browser. Waiting...", providerName(provider)) :
+                                                     std::format("Finish signing in with {} in your browser. It must show this code: {}", providerName(provider), start.userCode);
     m_startup.loginError = false;
 }
 

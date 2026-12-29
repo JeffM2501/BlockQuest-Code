@@ -111,8 +111,10 @@ sudo systemctl daemon-reload && sudo systemctl enable --now bq-game
 Built from the source, the files are in `code/packaging/`, and `ExecStart` starts with
 `/opt/blockquest/cache/build/bin/Release-x64/Server/Server`.
 
-The `blockquest` user can write only in `/var/lib/blockquest`: the world, the logs and the crash reports. The log
-also goes to the journal.
+The service can write only in `/var/lib/blockquest`: the world, the logs and the crash reports. The log also goes
+to the journal. systemd holds it to that, and keeps from it the Master Server's files, people's folders, devices and
+the rights of root (`systemd-analyze security bq-game` lists it all). A `--data-dir` elsewhere needs a
+`ReadWritePaths=` line in the service.
 
 `KillSignal=SIGINT` (or SIGTERM) lets the server save everyone and close the database before it
 exits; give it the 60 s.
@@ -166,7 +168,7 @@ impostor at that address.
 | What | Where |
 |---|---|
 | A game world | the data folder: `game.db` (+ `-wal`), `regions/`, `server_identity.key` |
-| The Master Server | `/opt/bq-master/master.db`, and `.env` with the OAuth secrets |
+| The Master Server | `/var/lib/bq-master/master.db`, and `/opt/bq-master/.env` with the OAuth secrets |
 
 `bq-backup.sh` (in the package; from the source in `code/packaging/`) copies whichever of them the machine has,
 while they run, into `/var/backups/blockquest/DATE_TIME`. Only root can read it, and copies older than a week are
@@ -176,8 +178,15 @@ deleted. Needs `sudo apt install sqlite3`. Run it once by hand, then every night
 0 4 * * * bash /opt/blockquest/bq-backup.sh
 ```
 
-**Copy them off the machine too,** now and then: a lost machine takes its own backups with it. They hold
-secrets, so keep them private.
+**Copy them off the machine too,** now and then: a lost machine takes its own backups with it. From a Windows PC,
+this makes a new one, fetches it into `backups\` beside `code\`, compares the checksums and removes it from your
+folder on the server:
+
+```powershell
+scripts\get_backup.ps1 you@play.yourdomain.com
+```
+
+They hold secrets, so keep them private: not in a shared folder.
 
 **To restore a world,** move the whole folder aside rather than copying over it: a `game.db-wal` left from the old
 world would damage the restored one.
@@ -190,7 +199,7 @@ sudo chown -R blockquest:blockquest /var/lib/blockquest/world
 sudo systemctl start bq-game
 ```
 
-The Master Server the same way: stop `bq-master`, move `master.db`, `master.db-wal` and `master.db-shm` aside, copy
+The Master Server the same way in `/var/lib/bq-master`: stop `bq-master`, move `master.db`, `master.db-wal` and `master.db-shm` aside, copy
 `master.db` back, `chown bqmaster:bqmaster`, start it.
 
 ## 6. Updates
@@ -203,12 +212,13 @@ servers and publish the game together, then tell the games
 **A game server from a release:**
 
 ```bash
-sudo bash /opt/blockquest/bq-backup.sh
-echo "shutdown 10" | sudo tee /run/bq-game.console      # tells the players: 10 minutes, then saves and stops
-while systemctl is-active -q bq-game; do sleep 5; done   # it stops by itself after the 10 minutes
-sudo tar -xzf BlockQuest-Server-NEW-linux.tar.gz -C /opt/blockquest --strip-components=1
-sudo systemctl start bq-game
+tar -xzf BlockQuest-Server-NEW-linux.tar.gz --strip-components=1 --wildcards '*/bq-update.sh'
+sudo bash bq-update.sh BlockQuest-Server-NEW-linux.tar.gz 10
 ```
+
+It backs up, tells the players that the server stops in 10 minutes (0: at once), waits until it has saved and
+stopped, swaps the program and the service files (your `ExecStart` line stays), and starts it. If the new one
+doesn't start, the old one comes back. The one before stays in `/opt/blockquest.old`.
 
 **A game server built from the source:**
 
@@ -229,15 +239,17 @@ newer build is refused, so keep a backup before an update you might roll back.
 
 Don't start it before it has stopped: that does nothing, and ten minutes later the server stops and stays down.
 
-**The Master Server:** copy the files as in DEPLOY.md, step 3 (`.env` and `master.db` aren't in the archive, so
-they stay), then:
-
-```bash
-sudo -u bqmaster /opt/bq-master/venv/bin/pip install -r /opt/bq-master/requirements.txt
-sudo systemctl restart bq-master
-```
+**The Master Server:** copy the files and run the setup script again, both as in DEPLOY.md, step 3. `.env` and the
+database stay, and so does a Caddyfile you changed. Signing in is off for about half a minute; those playing notice nothing.
 
 Its tables gain new columns by themselves when it starts. Players stay signed in.
+
+**The system** updates itself: Ubuntu's security fixes and Caddy every day, with a restart at 05:00 when one needs
+it. The players aren't told beforehand, so change the time in `/etc/apt/apt.conf.d/52blockquest` if people play then.
+**The Python packages** don't: `master_server/requirements.lock` names exact versions and their checksums, so a
+new one is a change in the source: write the versions and the `sha256` of their wheels (pypi.org, "Download files"),
+run the tests, and update the Master Server. Look a few times a year, and when FastAPI, Starlette or uvicorn
+publish a security notice.
 
 ## 7. What to watch
 

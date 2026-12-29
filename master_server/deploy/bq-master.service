@@ -1,6 +1,7 @@
 [Unit]
 Description=BlockQuest Master Server
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
@@ -8,14 +9,41 @@ User=bqmaster
 Group=bqmaster
 WorkingDirectory=/opt/bq-master
 EnvironmentFile=/opt/bq-master/.env
-ExecStart=/opt/bq-master/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8080
+ExecStart=/opt/bq-master/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8080 --no-server-header
 Restart=on-failure
 RestartSec=5
-
-# Basic hardening
 UMask=0077
-NoNewPrivileges=true
+
+# It can write its database in /var/lib/bq-master and nothing else: not its own program either.
+StateDirectory=bq-master
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=-/var/lib/blockquest -/etc/blockquest.env -/var/backups
 PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RemoveIPC=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+MemoryMax=1G
+TasksMax=128
 
 [Install]
 WantedBy=multi-user.target

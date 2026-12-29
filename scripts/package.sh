@@ -48,7 +48,7 @@ DIR="$WORK/$NAME"
 mkdir -p "$DIR"
 install -m 755 "$BQ_CACHE_DIR/build/bin/Release-x64/Server/Server" "$DIR/Server"
 install -m 644 "$PACK" "$DIR/game.bqpak"
-for f in bq-game.service bq-game.socket bq-backup.sh; do sed -e 's/\r$//' "$CODE_DIR/packaging/$f" > "$DIR/$f"; done
+for f in bq-game.service bq-game.socket bq-backup.sh bq-update.sh; do sed -e 's/\r$//' "$CODE_DIR/packaging/$f" > "$DIR/$f"; done
 printf '{\n  "packs": ".",\n  "cache": "data"\n}\n' > "$DIR/bq.config.json"
 sed -e "s/{version}/$VERSION/" -e 's/\r$//' "$CODE_DIR/packaging/README-server.txt" > "$DIR/README.txt"
 python3 "$CODE_DIR/scripts/licences.py" server "$DIR/LICENSES.txt" --system linux

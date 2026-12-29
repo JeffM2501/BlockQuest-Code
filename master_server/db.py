@@ -95,6 +95,9 @@ CREATE TABLE IF NOT EXISTS client_release (
 """
 
 
+MAX_LOGIN_CODES = 20_000  # sign-ins waiting at once, from everybody together
+
+
 def hash_secret(raw: str) -> str:
     """Hash a session token or server secret with SHA-256 before storing."""
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -260,14 +263,17 @@ class Database:
 
     # ---- Client Sign-ins (login codes) ----
 
-    def start_login(self, provider: str, ttl_seconds: int) -> tuple[str, str, int]:
-        """A new login code and the poll key only its client knows: (code, poll_key, expires_at)."""
+    def start_login(self, provider: str, ttl_seconds: int) -> tuple[str, str, int] | None:
+        """A new login code and the poll key only its client knows: (code, poll_key, expires_at). None when
+        too many are waiting: the table must not grow without end."""
         ts = now_unix()
         code = secrets.token_urlsafe(16)
         poll_key = secrets.token_urlsafe(32)
         with self.connect() as conn:
             conn.execute("DELETE FROM login_codes WHERE expires_at <= ?", (ts,))
             conn.execute("DELETE FROM oauth_logins WHERE expires_at <= ?", (ts,))
+            if conn.execute("SELECT COUNT(*) FROM login_codes").fetchone()[0] >= MAX_LOGIN_CODES:
+                return None
             conn.execute(
                 """
                 INSERT INTO login_codes (code, poll_hash, provider, created_at, expires_at)
@@ -343,6 +349,7 @@ class Database:
     def create_oauth_login(self, provider: str, login_code: str, ttl_seconds: int = 300) -> str:
         oauth_state = secrets.token_urlsafe(24)
         with self.connect() as conn:
+            conn.execute("DELETE FROM oauth_logins WHERE login_code = ?", (login_code,))  # one try at a time
             conn.execute(
                 "INSERT INTO oauth_logins (oauth_state, provider, login_code, expires_at) VALUES (?, ?, ?, ?)",
                 (oauth_state, provider, login_code, now_unix() + ttl_seconds),

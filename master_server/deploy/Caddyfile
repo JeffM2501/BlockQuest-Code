@@ -1,5 +1,13 @@
 # Replace auth.yourdomain.com with your real domain name.
 # Caddy automatically obtains and renews a free HTTPS certificate from Let's Encrypt.
+{
+    # Caddy's control port, where only Caddy itself can reach it (not every program on the machine).
+    admin unix//run/caddy/admin.sock
+}
 auth.yourdomain.com {
+    request_body {
+        max_size 64KB
+    }
+    header Strict-Transport-Security max-age=31536000
     reverse_proxy 127.0.0.1:8080
 }

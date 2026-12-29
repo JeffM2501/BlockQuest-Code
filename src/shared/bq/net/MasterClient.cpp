@@ -433,6 +433,8 @@ MasterLoginStart masterLoginStart(std::string_view masterUrl, std::string_view p
             out.error = "The login service couldn't be reached (" + res.error + ")";
         else if (res.statusCode == 404)
             out.error = std::format("Signing in with {} isn't available here.", provider);
+        else if (res.statusCode == 429 || res.statusCode == 503)
+            out.error = "Too many sign-ins right now. Wait a minute and try again.";
         else
             out.error = std::format("The login service refused (HTTP {})", res.statusCode);
         return out;
@@ -441,6 +443,7 @@ MasterLoginStart masterLoginStart(std::string_view masterUrl, std::string_view p
     {
         const json j = json::parse(res.body);
         out.code = j.value("code", "");
+        out.userCode = j.value("userCode", "").substr(0, 16);
         out.pollKey = j.value("pollKey", "");
         log::hide(out.pollKey);
         out.url = j.value("url", "");

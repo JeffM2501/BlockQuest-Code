@@ -1,0 +1,1 @@
+Signing in is safer: the game shows a short code, and your browser asks whether it's the same one.

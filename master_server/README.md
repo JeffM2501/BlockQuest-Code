@@ -24,7 +24,7 @@ python manage_servers.py add --id srv_local --label "Local Dev Server"
 uvicorn main:app --host 127.0.0.1 --port 8080 --reload
 ```
 
-Open `http://127.0.0.1:8080/docs` in your browser to see and test every endpoint interactively.
+Open `http://127.0.0.1:8080/docs` in your browser to see and test every endpoint interactively. Only with `ALLOW_DEV_LOGIN=true`: a public server has no such page.
 
 ## Running Tests
 
@@ -64,9 +64,13 @@ python manage_release.py withdraw
 
 The game signs players in with a login code, so it never handles a provider password and needs no local port:
 
-1. `POST /auth/login/start` with `{"provider": "github"}` returns `{code, pollKey, url, expiresAt, pollSeconds}`. A provider that isn't enabled gets 404.
-2. The game opens `url` (`BASE_URL/auth/{provider}/start?login=CODE`) in the browser. That page sends the player on to the provider; the provider comes back to `BASE_URL/auth/{provider}/callback`, and the page says the player can return to the game.
+1. `POST /auth/login/start` with `{"provider": "github"}` returns `{code, userCode, pollKey, url, expiresAt, pollSeconds}`. The game shows `userCode`. A provider that isn't enabled gets 404.
+2. The game opens `url` (`BASE_URL/auth/{provider}/start?login=CODE`) in the browser. That page shows the same `userCode` and asks whether the game does too. Its button sends the player on to the provider; the provider comes back to `BASE_URL/auth/{provider}/callback`, and the page says the player can return to the game.
 3. The game sends `POST /auth/login/poll` with `{code, pollKey}` every `pollSeconds` (2). It answers `pending`, `expired`, `failed` (with `error`, such as a ban) or `done` (with `token`, `playerId`, `displayName`, `expiresAt`). A finished result is handed over once, then forgotten. A wrong poll key or an unknown code gets 404.
+
+**Why it asks:** anyone can start a sign-in and send somebody its link; whoever finished it would sign the sender in as themselves. So the page asks first, a provider's answer counts only in the browser where the button was pressed (a cookie), and no other site can press it or put the page in a frame.
+
+**Limits** (`guard.py`), per address and minute: 20 sign-ins started, 60 pages, 240 polls; then 429. At most 20,000 sign-ins wait at once; then 503.
 
 A code lasts `LOGIN_CODE_TTL_SECONDS` (300); a session lasts `SESSION_TTL_DAYS` (30). With `ALLOW_DEV_LOGIN=true`, the `dev` provider's page is a form asking for a name: handy for local testing, never for a public server.
 
