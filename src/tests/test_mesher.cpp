@@ -307,6 +307,38 @@ TEST_CASE("Cross plants sink onto partial blocks below them")
     CHECK(lowOnFull == doctest::Approx(5.0f));
 }
 
+TEST_CASE("A plant at a chunk's floor sinks too: the chunk below draws it")
+{
+    const BlockRegistry blocks(parseBlockDefs(R"({"blocks":[
+        {"id":0,"name":"air","solid":false,"render":"none"},
+        {"id":1,"name":"dirt"},
+        {"id":2,"name":"flower","solid":false,"render":"cross","replaceable":true}]})")
+            .items);
+    test::GridSampler grid;
+    grid.set(5, 31, 5, Voxel::make(1, VoxelShape::Partial, HeightLevel::Quarter)); // top at y = 31.25
+    grid.set(5, 32, 5, Voxel::make(2));
+    grid.set(9, 31, 9, Voxel::make(1)); // full block: this plant stays in its own chunk
+    grid.set(9, 32, 9, Voxel::make(2));
+    auto plants = [&](ChunkCoord c, float& low)
+    {
+        size_t n = 0;
+        low = 99.0f;
+        for (const auto& v : meshChunk(MeshInput::fromSampler(grid, blocks, c), blocks).vertices)
+            if (const auto d = decodeVertex(v); d.cross)
+            {
+                ++n;
+                low = std::min(low, d.position.y);
+            }
+        return n;
+    };
+    float below = 0.0f, above = 0.0f;
+    const size_t n = plants({0, 0, 0}, below);
+    CHECK(n > 0);
+    CHECK(below == doctest::Approx(31.25f));
+    CHECK(plants({0, 1, 0}, above) == n); // the one on the full block, and only that
+    CHECK(above == doctest::Approx(0.0f));
+}
+
 TEST_CASE("Water goes in its own range: surfaces against air, steps down to lower water")
 {
     const BlockRegistry blocks(parseBlockDefs(R"({"blocks":[

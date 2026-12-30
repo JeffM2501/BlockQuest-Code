@@ -438,13 +438,16 @@ struct Builder
     }
 
     // ---- cross sprites (plants): two crossed, double-sided quads -------------------------------
+    bool onPartial(glm::ivec3 c) const
+    {
+        const Voxel below = in.at(c.x, c.y - 1, c.z);
+        return !below.isEmpty() && below.shape() == VoxelShape::Partial;
+    }
     void cross(glm::ivec3 c, MaterialId mat)
     {
         // A plant standing on a partial block sinks onto its top surface instead of floating.
-        // (Can't go below the chunk's floor: positions are unsigned, so y = 0 stays put.)
         glm::ivec3 b = c * 8;
-        if (const Voxel below = in.at(c.x, c.y - 1, c.z); !below.isEmpty() && below.shape() == VoxelShape::Partial)
-            b.y = std::max(0, b.y - (3 - static_cast<int>(below.height())) * 2);
+        if (onPartial(c)) b.y -= (3 - static_cast<int>(in.at(c.x, c.y - 1, c.z).height())) * 2;
         const int skyv = sky(c);
         const int lo = 1, hi = 7; // 1/8 m inset from the cell edges
         const glm::ivec3 diag[2][2] = {{{lo, 0, lo}, {hi, 0, hi}}, {{lo, 0, hi}, {hi, 0, lo}}};
@@ -760,7 +763,9 @@ struct Builder
                     }
                     else if (r == BlockRender::Cross)
                     {
-                        cross({x, y, z}, v.material());
+                        // Positions are unsigned, so a plant can't sink below its chunk's floor:
+                        // the chunk below, which holds the partial block, draws that one.
+                        if (y > 0 || !onPartial({x, y, z})) cross({x, y, z}, v.material());
                     }
                     else if (r == BlockRender::Liquid)
                     {
@@ -777,6 +782,9 @@ struct Builder
                     else if (r == BlockRender::Cube)
                     {
                         const ShapeGeom g = shapeGeom(v);
+                        if (y == kChunkSize - 1 && v.shape() == VoxelShape::Partial)
+                            if (const Voxel above = in.at(x, y + 1, z); !above.isEmpty() && reg.render(above.material()) == BlockRender::Cross)
+                                cross({x, y + 1, z}, above.material());
                         if (!g.isFullCube()) shaped({x, y, z}, g, v.material());
                         else if (reg.nodeModel(v.material())) node({x, y, z}, g, v.material());
                     }

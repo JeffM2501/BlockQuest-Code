@@ -576,7 +576,9 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
             }
             const i32 span = std::max(1, hMax - hMin + 1);
             const i32 trunk = hMin + static_cast<i32>((h >> 8) % static_cast<u64>(span));
-            const i32 base = floorDiv(quarters[g], 4);
+            // The first cell above whole ground. On a partial top that's the partial's own cell: the
+            // lowest log replaces it (placeRoot), so the trunk reaches the ground.
+            const i32 base = floorDiv(surface[g], 4);
             trees.push_back({gx - kMargin, gz - kMargin, base, trunk, h, style, logId, leavesId});
         }
     auto inChunk = [](i32 lx, i32 lz)
@@ -584,6 +586,10 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
     auto placeLog = [&](i32 lx, i32 wy, i32 lz, MaterialId logId)
     {
         if (inChunk(lx, lz) && buf.get(lx, wy, lz).isEmpty()) buf.set(lx, wy, lz, Voxel::make(logId));
+    };
+    auto placeRoot = [&](const Tree& t)
+    {
+        if (inChunk(t.lx, t.lz) && buf.get(t.lx, t.base, t.lz).shape() == VoxelShape::Partial) buf.set(t.lx, t.base, t.lz, Voxel::make(t.logId));
     };
     auto placeLeaf = [&](i32 lx, i32 wy, i32 lz, MaterialId leavesId)
     {
@@ -611,6 +617,7 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
     {
         const i32 dirX = (t.hash & 1u) ? 1 : -1;
         const i32 dirZ = (t.hash & 2u) ? 1 : -1;
+        placeRoot(t);
         switch (t.style)
         {
             case TreeStyle::Oak:

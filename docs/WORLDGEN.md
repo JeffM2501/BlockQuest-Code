@@ -293,8 +293,9 @@ keeps their shape readable; torches and other lights are still needed to see the
 
 ## Trees
 
-A per-column hash below `tree_density` places a tree, but only on gentle, whole-metre ground outside
-POI bands. Trunks are 4–6 m with a small layered canopy. Tree roots in the 2 m margin are evaluated
+A per-column hash below `tree_density` places a tree, but only outside POI bands, and never on ramps, sheer
+cliffs or beside water. Where the ground is a partial block, the lowest log replaces it, so every trunk stands on
+a whole block. Trunks are 4–6 m with a small layered canopy. Tree roots in the 2 m margin are evaluated
 too, so canopies cross chunk borders consistently.
 
 ## Resource features (Stage 3)

@@ -79,8 +79,9 @@ and the **column-top height** of every column in that 34 × 34 area.
 - **Posts:** a centred box (`post_size`). Emissive posts are emitted as `MeshLight`s.
 - **Cross plants (Stage 3):** `render: "cross"` blocks emit two diagonal quads, each in both
   windings, with sprite corner bits for the texture. They never occlude neighbours. Emissive ones
-  (amethyst) are lights too. A plant on a partial block is lowered onto the partial's top surface
-  (except at a chunk's bottom row, where positions can't go negative).
+  (amethyst) are lights too. A plant on a partial block is lowered onto the partial's top surface.
+  In a chunk's bottom row positions can't go negative, so the chunk below, which holds the partial,
+  draws that plant.
 - **Ambient occlusion:** the classic per-vertex 3-neighbour rule (`side1 && side2 ? 0 : 3 − count`).
   Sloped tops count a neighbour as occluding if it rises above the vertex. Quads flip their split
   diagonal to avoid AO anisotropy.

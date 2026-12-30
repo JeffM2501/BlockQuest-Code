@@ -6,7 +6,7 @@
 
 #define BQ_VERSION_MAJOR 0
 #define BQ_VERSION_MINOR 17
-#define BQ_VERSION_PATCH 2
+#define BQ_VERSION_PATCH 3
 
 #define BQ_VERSION_TEXT2(x) #x
 #define BQ_VERSION_TEXT(x) BQ_VERSION_TEXT2(x)

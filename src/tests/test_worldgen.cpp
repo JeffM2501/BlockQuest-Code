@@ -139,6 +139,45 @@ TEST_CASE("Slope smoother turns a one-block rise into ramps, gentle slopes into 
     CHECK(outer > 10);
 }
 
+TEST_CASE("Tree trunks stand on whole ground, also where the surface is a partial block")
+{
+    test::TestWorld bare(/*withStamps=*/false), wooded(/*withStamps=*/false);
+    const MaterialId log = 6, leaves = 7;
+    for (auto& b : wooded.data.biomes)
+    {
+        b.treeDensity = 0.05f;
+        TreeVariant pine; // a straight trunk: no branches to mistake for roots
+        pine.style = TreeStyle::Pine;
+        pine.log = "log";
+        pine.leaves = "leaves";
+        b.trees = {pine};
+    }
+    std::string err;
+    REQUIRE_MESSAGE(wooded.data.resolve(wooded.blocks, &err), err);
+    const WorldGenerator before(1337, bare.data, bare.blocks, bare.stamps), g(1337, wooded.data, wooded.blocks, wooded.stamps);
+    int roots = 0, onPartial = 0, floating = 0;
+    for (i32 cx = -2; cx < 2; ++cx)
+        for (i32 cz = -2; cz < 2; ++cz)
+        {
+            const auto ground = before.generateColumn({cx, cz}), column = g.generateColumn({cx, cz});
+            auto at = [](const std::vector<Chunk>& c, i32 x, i32 y, i32 z)
+            { return c[static_cast<size_t>(y / kChunkSize)].get(x, y % kChunkSize, z); };
+            for (i32 y = 1; y < kChunkRows * kChunkSize; ++y)
+                for (i32 z = 0; z < kChunkSize; ++z)
+                    for (i32 x = 0; x < kChunkSize; ++x)
+                    {
+                        if (at(column, x, y, z).material() != log || at(column, x, y - 1, z).material() == log) continue;
+                        ++roots;
+                        const Voxel under = at(column, x, y - 1, z);
+                        if (under.shape() != VoxelShape::Full || under.material() == leaves) ++floating;
+                        if (at(ground, x, y, z).shape() == VoxelShape::Partial) ++onPartial;
+                    }
+        }
+    CHECK(roots > 100);
+    CHECK(onPartial > 10);
+    CHECK(floating == 0);
+}
+
 TEST_CASE("Every ramp leans against a higher neighbour (no floating wedges)")
 {
     test::TestWorld w;
