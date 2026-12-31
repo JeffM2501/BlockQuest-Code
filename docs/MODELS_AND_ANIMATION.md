@@ -232,8 +232,9 @@ the result into a clip:
   points the way its bone points in the reference pose. Hands, feet and heads take their
   limb's turn. The hips and torso keep their own direction. So a source rigged in T-pose plays
   on our arms-down models with the arms where the source has them.
-- **Root motion:** the first mapped node (the hips) takes its bone's movement. The movement is
-  scaled by the ratio of the two hip heights and turned into the parent's space. **In place**
+- **Root motion:** the first mapped node off the ground (the hips, also when the rig has a root bone
+  at the feet) takes its bone's movement. The movement is scaled by the ratio of the two hip heights
+  and turned into the parent's space. **In place**
   keeps only the vertical part.
 - **Keys:** the clip is sampled at a fixed rate (30 per second by default). Keys a linear blend
   of their neighbours predicts within a tolerance are dropped. A track that never leaves the
@@ -288,8 +289,7 @@ client presentation and are not.
 
   A looter crouches while the corpse's loot window is open, and for 1.2 s (`kLootPoseSeconds`) when they take
   everything at once. Walking off, and any attack or cast, comes first. Loot chests don't crouch.
-  `scripts/make_loot_clips.py` made `loot_loop`, and gave the three `crouch_*` clips it needs the hips'
-  height, which their import had left out.
+  `scripts/make_loot_clip.py` made `loot_loop` from `crouch_idle_loop`.
   The speed is the interpolated position's, smoothed. A clip a model lacks has a stand-in:
   `loot_loop` falls back to `crouch_idle_loop`, `run` to `walk`, `walk`, `jump`, `block` and `dodge` to
   `idle`, `shoot` and `cast` to `attack`.

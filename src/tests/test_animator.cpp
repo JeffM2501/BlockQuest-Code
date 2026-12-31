@@ -609,11 +609,22 @@ TEST_CASE("Gather and craft clips: every skill resolves to a bound humanoid clip
             for (const char* hand : {"hand_l", "hand_r"})
             {
                 CHECK(nodeAt(pose, hand).y < 0.4f);
-                CHECK(nodeAt(pose, hand).z < -0.25f);
+                CHECK(nodeAt(pose, hand).z < nodeAt(pose, "hips").z - 0.25f);
             }
         }
     }
     CHECK(set->get(ClipRole::Loot) == set->find("loot_loop"));
+    // The clips imported from glTF have their hips' movement: the lower ankle is where it is standing, not in the air.
+    for (const char* name : {"crouch_fwd_loop", "crouch_left_loop", "driving_loop", "idle_tired_loop", "push_loop", "sitting_idle_loop", "sitting_talking_loop", "sword_idle"})
+    {
+        CAPTURE(name);
+        const Clip* c = set->find(name);
+        REQUIRE(c);
+        Pose pose;
+        samplePose(*c, bindClip(*c, *player), *player, c->length * 0.5f, pose);
+        CHECK(std::abs(std::min(nodeAt(pose, "foot_l").y, nodeAt(pose, "foot_r").y) - ankle) < 0.08f);
+        CHECK(nodeAt(pose, "hips").y < hips - 0.08f);
+    }
 
     // Looping gather action keeps playing while held, doesn't restart each frame, and fades out when cleared.
     AvatarAnimator a;

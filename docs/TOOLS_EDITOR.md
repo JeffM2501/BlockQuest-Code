@@ -348,7 +348,7 @@ about half a second.
    - **Point limbs like their bones:** arms and legs turn to point where their bones point, so a
      T-posed source plays right on a model whose arms hang down. Turn it off for a source posed
      like the model, or for a rig whose limb bones don't run along the limb.
-   - **Root motion:** the first mapped node (normally the hips) takes its bone's movement,
+   - **Root motion:** the first mapped node off the ground (the hips) takes its bone's movement,
      scaled by the two hip heights (or by **Motion scale**). **In place** keeps only the up and
      down movement.
    - **Keys per second** and **Drop keys within**: the clip is sampled at that rate, then keys

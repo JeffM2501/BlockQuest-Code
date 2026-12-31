@@ -303,7 +303,11 @@ Clip retargetAnimation(const GltfAsset& src, const GltfAnimation& anim, const Mo
     i32 root = s.rootNode;
     if (root < 0 || static_cast<size_t>(root) >= nn || !mapped(static_cast<size_t>(root)))
     {
+        // The hips. Many rigs have a root bone on the ground above them, which stays put while the hips
+        // carry the whole movement; what the root bone does move, the hips below it move with it.
         root = -1;
+        for (size_t n = 0; n < nn && root < 0; ++n)
+            if (mapped(n) && refPos[static_cast<size_t>(s.map[n])].y > 0.05f && restPos[n].y > 0.05f) root = static_cast<i32>(n);
         for (size_t n = 0; n < nn && root < 0; ++n)
             if (mapped(n)) root = static_cast<i32>(n);
     }
@@ -348,7 +352,7 @@ Clip retargetAnimation(const GltfAsset& src, const GltfAnimation& anim, const Mo
     const int frames = std::max(1, static_cast<int>(std::lround(anim.length * fps)));
     std::vector<NodeTransform> local;
     std::vector<glm::mat4> world;
-    std::vector<glm::quat> rotNow(nn);
+    std::vector<glm::quat> rotNow(nn), localNow(nn);
     for (int f = 0; f <= frames; ++f)
     {
         if (progress && (f & 15) == 0 && !progress(0.9f * static_cast<float>(f) / static_cast<float>(frames + 1))) return {};
@@ -370,6 +374,7 @@ Clip retargetAnimation(const GltfAsset& src, const GltfAnimation& anim, const Mo
             }
             else l = node.rotation;
             l = glm::normalize(l * offset[n]);
+            localNow[n] = l;
             rotNow[n] = glm::normalize(parentRot * l);
             NodeTransform rest{node.position, node.rotation, node.scale}, cur = rest;
             cur.rotation = l;
@@ -380,11 +385,18 @@ Clip retargetAnimation(const GltfAsset& src, const GltfAnimation& anim, const Mo
             const size_t r = static_cast<size_t>(root), b = static_cast<size_t>(s.map[r]);
             glm::vec3 d = (C * glm::vec3(world[b][3]) - refPos[b]) * scale;
             if (s.inPlace) d.x = d.z = 0.0f;
-            // Into the parent's space (its rotation now, its rest scale).
+            // Into the parent's space: where the parents' turns alone put the node now, and the way from
+            // there to where it belongs (the parent's rotation now, its rest scale).
             const i32 p = model.nodes[r].parent;
             if (p >= 0)
             {
-                d = glm::inverse(rotNow[static_cast<size_t>(p)]) * d;
+                glm::vec3 at = model.nodes[r].position;
+                for (i32 q = p; q >= 0; q = model.nodes[static_cast<size_t>(q)].parent)
+                {
+                    const size_t i = static_cast<size_t>(q);
+                    at = model.nodes[i].position + localNow[i] * (model.nodes[i].scale * at);
+                }
+                d = glm::inverse(rotNow[static_cast<size_t>(p)]) * (restPos[r] + d - at);
                 d /= glm::max(glm::abs(restScale[static_cast<size_t>(p)]), glm::vec3(1e-4f));
             }
             pos.keys.push_back({t, glm::vec4(d, 0.0f), Ease::Linear});

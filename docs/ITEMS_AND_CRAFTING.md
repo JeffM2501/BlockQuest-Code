@@ -137,8 +137,8 @@ harmful and lasts until you get off (any `duration` is ignored):
   dungeon or any realm but the overworld; dying.
 - **Seen by others:** `EntityAppearance.mount` (protocol v26) is the riding status's id hash. The
   client draws its `model` under the rider in its `color`, at `scale`, and seats the rider
-  `saddle × scale` metres up, playing `riding_loop` (until the art agent makes it,
-  `sitting_idle_loop`). The rider's legs don't walk.
+  `saddle × scale` metres up, playing `riding_loop` (for now the pose of
+  `sitting_idle_loop`, resting on the horse's back). The rider's legs don't walk.
 - **The checks:** a Bridle names a status with a `mount` look; a `mount` look is never harmful.
 
 | Bridle | Speed | Level | Where from |

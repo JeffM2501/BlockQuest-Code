@@ -317,3 +317,30 @@ TEST_CASE("Retarget: clip names, looping and settings round trip")
     CHECK(back.rootNode == 1);
     CHECK(back.fps == 24.0f);
 }
+
+TEST_CASE("Retarget: the hips move although a root bone on the ground is mapped too")
+{
+    auto r = readGltf(sourceGlb(true));
+    REQUIRE(r.asset);
+    const Model m = targetModel();
+    RetargetSettings s;
+    s.map = autoMapBones(*r.asset, m);
+    s.map[0] = r.asset->findBone("Rig"); // stays put; the hips above it rise by a tenth of their height
+    REQUIRE(s.map[0] >= 0);
+    s.offset.assign(m.nodes.size(), glm::vec3(0.0f));
+    for (const float tilt : {0.0f, 20.0f}) // a root turned over its feet doesn't swing the hips away
+    {
+        CAPTURE(tilt);
+        s.offset[0] = {tilt, 0.0f, 0.0f};
+        const Clip c = retargetAnimation(*r.asset, r.asset->animations[0], m, s);
+        for (const auto& t : c.tracks)
+            if (t.channel == Channel::Position) CHECK(t.node == "hips");
+        for (const float t : {0.0f, 0.5f, 1.0f})
+        {
+            const glm::vec3 hips(worldAt(c, m, t)[1][3]);
+            CHECK(std::abs(hips.x) < 0.005f);
+            CHECK(hips.y == doctest::Approx(0.88f * (1.0f + 0.1f * t)).epsilon(0.005));
+            CHECK(std::abs(hips.z) < 0.005f);
+        }
+    }
+}
