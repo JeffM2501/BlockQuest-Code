@@ -1,0 +1,1 @@
+Characters crouch over a corpse while they loot it, and players nearby see it.
