@@ -589,6 +589,7 @@ The game picks clips **by file name**:
 | `block` | holding block | `idle` |
 | `dodge` | dodging | `idle` |
 | `climb` | on a wall ([CLIMBING.md](CLIMBING.md)), facing it; speed 1 at 2 m/s, still while hanging | `jump` |
+| `crouch_idle_loop` | a player checking a corpse, standing still; `crouch_enter` plays before it and `crouch_exit` after it, both at 1.6 times their speed | `idle` |
 | `hit` | taking a hit (on `upper_body` while moving, else the whole body) | — |
 | `death` | dying; it holds its last frame | — |
 | any name | an ability whose `anim` names it (the Bone Warden's `slam`) | — |

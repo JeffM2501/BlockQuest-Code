@@ -79,6 +79,7 @@ enum EntityFlag : u8
     kEntityJumpLock = 1 << 6, // v11: CharacterState::jumpLock (for prediction replays)
     kEntityAutoClimb = 1 << 7, // v13: CharacterState::climbAuto (a climb started by walking into a low wall)
     kEntityLootable = 1 << 7,  // v22: when kStateDead is set, this corpse still has loot to take
+    kEntityLooting = 1 << 7,   // a living player who isn't climbing: checking a corpse (they crouch); older clients ignore it
 };
 inline constexpr int kEntityClimbDirShift = 4;
 

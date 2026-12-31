@@ -27,8 +27,9 @@ class Vfs;
 namespace bq::model
 {
 
-// Clip roles by their standard file names (animations/<folder>/<name>.bqanim).
-enum class ClipRole : u8 { Idle, Walk, Run, Jump, Attack, Shoot, Cast, Block, Dodge, Hit, Death, Climb, Count };
+// Clip roles by their standard file names (animations/<folder>/<name>.bqanim). Loot is the crouch over a
+// corpse: `crouch_idle_loop`, with `crouch_enter` before and `crouch_exit` after it.
+enum class ClipRole : u8 { Idle, Walk, Run, Jump, Attack, Shoot, Cast, Block, Dodge, Hit, Death, Climb, Loot, Count };
 inline constexpr size_t kClipRoleCount = static_cast<size_t>(ClipRole::Count);
 std::string_view clipRoleName(ClipRole r);
 // Standard clip names for gathering and crafting skills (assets/data/skills/skills.json).
@@ -92,6 +93,7 @@ struct AvatarInput
     float climbSpeed = 0.0f;  // m/s moved on the wall (0 = hanging still: the clip holds its pose)
     float climbSide = 0.0f;   // m/s along the wall's right (+ = right, - = left)
     float climbUp = 0.0f;     // m/s vertically (+ = up, - = down)
+    bool looting = false;     // checking a corpse: crouched while standing still
 };
 
 // Movement speeds: above `walkAbove` walks, above `runAbove` runs. The clips play at speed 1 at
@@ -107,7 +109,7 @@ struct BaseChoice
     ClipRole role = ClipRole::Idle;
     float speed = 1.0f;
 };
-// The full-body clip for this frame. Dead > dodging > climbing > blocking > stunned > airborne > moving.
+// The full-body clip for this frame. Dead > dodging > climbing > blocking > stunned > airborne > moving > looting.
 BaseChoice chooseBase(const AvatarInput& in, const Locomotion& loco = {});
 
 // The playback speed that makes the clip's first `event` (or, without one, its end) land after
@@ -150,6 +152,8 @@ public:
 private:
     const Clip* clipFor(ClipRole r) const;
     const Clip* climbClipFor(const AvatarInput& in, float baseSpeed, float& outSpeed) const;
+    // Going down, down there and getting up again; `role` is what chooseBase wants.
+    const Clip* crouchClipFor(ClipRole role, float dt, float& outSpeed);
     const NodeSet* layerMask() const;
 
     Animator m_anim;
@@ -162,6 +166,7 @@ private:
     float m_actionLeft = 0.0f;
     const Clip* m_loopAction = nullptr;
     float m_climbCornerLeft = 0.0f;
+    float m_crouchLeft = 0.0f; // seconds left of crouch_enter (base Loot) or crouch_exit (base Idle)
     bool m_climbCornerRight = false;
     bool m_climbCornerOut = false;
     u8 m_lastState = 0;

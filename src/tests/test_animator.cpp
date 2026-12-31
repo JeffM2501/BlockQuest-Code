@@ -106,6 +106,71 @@ TEST_CASE("Clip choice: speed, leaving the ground and the state bits, in priorit
     CHECK(chooseBase({0.0f, false, net::kStateCasting | net::kStateWindup}).role == ClipRole::Idle);
 }
 
+TEST_CASE("Checking a corpse: crouches down, stays there, gets up; moving and fighting come first")
+{
+    AvatarInput in;
+    in.looting = true;
+    CHECK(chooseBase(in).role == ClipRole::Loot);
+    in.speed = 2.0f;
+    CHECK(chooseBase(in).role == ClipRole::Walk);
+    in.speed = 0.0f;
+    in.airborne = true;
+    CHECK(chooseBase(in).role == ClipRole::Jump);
+    in.airborne = false;
+    in.state = net::kStateBlocking;
+    CHECK(chooseBase(in).role == ClipRole::Block);
+    in.state = net::kStateDead;
+    CHECK(chooseBase(in).role == ClipRole::Death);
+
+    const Model fig = makeFigure();
+    const Clip idle = turn("idle", "torso", 5.0f, 1.0f, true), walk = turn("walk", "leg_r", 30.0f, 1.0f, true);
+    const Clip attack = turn("attack", "arm_r", 90.0f, 0.5f, false, "hit", 0.25f);
+    const Clip enter = turn("crouch_enter", "leg_r", 60.0f, 0.8f, false), down = turn("crouch_idle_loop", "leg_r", 60.0f, 1.0f, true),
+               leave = turn("crouch_exit", "leg_r", 60.0f, 0.8f, false);
+    ClipSet set;
+    for (const Clip* c : {&idle, &walk, &attack, &enter, &down, &leave}) set.named[c->name] = c;
+    set.resolveRoles();
+    AvatarAnimator a;
+    a.setModel(&fig, &set);
+    auto run = [&](float seconds, const AvatarInput& i)
+    {
+        for (float t = 0.0f; t < seconds; t += 0.05f) a.update(0.05f, i);
+        return a.animator().baseClip();
+    };
+    AvatarInput stand, loot, move;
+    loot.looting = true;
+    move.looting = true;
+    move.speed = 2.0f;
+    CHECK(run(0.3f, stand) == &idle);
+    CHECK(run(0.1f, loot) == &enter);
+    CHECK(run(1.0f, loot) == &down);
+    CHECK(run(3.0f, loot) == &down);
+    CHECK(run(0.1f, stand) == &leave);
+    CHECK(run(1.0f, stand) == &idle);
+    // Walking off with the window still open: no getting up first. Stopping there crouches again.
+    run(1.0f, loot);
+    CHECK(run(0.1f, move) == &walk);
+    CHECK(run(0.1f, loot) == &enter);
+    // A swing beside the open corpse is done standing.
+    run(1.0f, loot);
+    a.action(ClipRole::Attack);
+    CHECK(run(0.1f, loot) == &leave);
+    CHECK(run(1.5f, loot) == &down);
+    // Seen for the first time already crouched: down there at once.
+    AvatarAnimator late;
+    late.setModel(&fig, &set);
+    late.update(0.0f, loot);
+    CHECK(late.animator().baseClip() == &down);
+    // A model without the clips just stands.
+    ClipSet bare;
+    bare.named["idle"] = &idle;
+    bare.resolveRoles();
+    AvatarAnimator plain;
+    plain.setModel(&fig, &bare);
+    plain.update(0.1f, loot);
+    CHECK(plain.animator().baseClip() == &idle);
+}
+
 TEST_CASE("Wind-up scaling: the hit event lands when the server's swing does")
 {
     Rig r;
@@ -499,6 +564,16 @@ TEST_CASE("Gather and craft clips: every skill resolves to a bound humanoid clip
         CHECK(b.missing.empty());
         CHECK(b.trackNode.size() > 0);
     }
+
+    // Checking a corpse crouches (chooseBase's Loot role).
+    for (const char* name : {"crouch_enter", "crouch_idle_loop", "crouch_exit"})
+    {
+        const Clip* c = set->find(name);
+        REQUIRE_MESSAGE(c, name);
+        CHECK(c->loop == (std::string_view(name) == "crouch_idle_loop"));
+        CHECK(bindClip(*c, *player).missing.empty());
+    }
+    CHECK(set->get(ClipRole::Loot) == set->find("crouch_idle_loop"));
 
     // Looping gather action keeps playing while held, doesn't restart each frame, and fades out when cleared.
     AvatarAnimator a;

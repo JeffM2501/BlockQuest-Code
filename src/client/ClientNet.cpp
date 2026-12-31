@@ -206,6 +206,7 @@ void ClientApp::handleNetMessages(double now)
                     ++m_netRates.snapshots;
                     m_lastSnapshotEntities = static_cast<u32>(s->entities.size());
                     m_game.self = s->self;
+                    m_game.looting = !(s->selfFlags & net::kEntityClimbing) && (s->selfFlags & net::kEntityLooting);
                     m_game.haveSelf = true;
                     // Server-owned limits: dead / stunned / rooted can't move; dodging needs stamina.
                     m_predictor.limits.immobile = s->self.state & (net::kStateDead | net::kStateStunned);
@@ -447,7 +448,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             updateSelfGatherAnim(*ea);
             seatRider(*ea, riding);
             animate(*ea, me, feet, m_online ? m_game.self.state : 0, m_player.onGround ? 1 : 0, 0.4f, now, 0.0f, m_player.climbing, m_player.climbDir,
-                riding);
+                riding, m_online && m_game.looting);
             const float bodyYaw = m_player.climbing ? ea->climbYaw : m_yaw; // climbers face the wall (smoothly around corners)
             if (drawSelf)
             {
@@ -561,7 +562,8 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             const int onGround = (s.flags & (net::kEntityOnGround | net::kEntityFlying)) || climbing ? 1 : 0;
             const bool riding = mountLookOf(id) != nullptr; // Stage 15
             seatRider(*ea, riding);
-            animate(*ea, id, s.position, e.state, onGround, 0.4f, now, distance, climbing, climbDir, riding);
+            animate(*ea, id, s.position, e.state, onGround, 0.4f, now, distance, climbing, climbDir, riding,
+                !climbing && (s.flags & net::kEntityLooting));
             // Climbers face their wall, smoothly turning around corners.
             const float bodyYaw = climbing ? ea->climbYaw : s.yaw;
             const u32 tint = (hitNow ? 0xFF6050FFu : 0xFFFFFFFFu) & (isHiddenEntity(id) ? kHiddenTint : 0xFFFFFFFFu);

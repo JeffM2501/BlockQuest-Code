@@ -27,6 +27,7 @@ inline constexpr size_t kWaterFlowBudget = 512;     // cells each realm looks at
 inline constexpr double kDodgeStaminaCost = 25.0;
 inline constexpr double kBlockStaminaPerHit = 8.0;
 inline constexpr double kCorpseLootSeconds = 60.0; // how long a lootable corpse lingers before despawning
+inline constexpr double kLootPoseSeconds = 1.2; // how long a looter crouches at least, also when they take it all at once
 
 struct LootPool
 {

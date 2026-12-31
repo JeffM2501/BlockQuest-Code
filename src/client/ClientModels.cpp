@@ -116,7 +116,7 @@ const MountLook* ClientApp::mountLookOf(net::NetId id) const
 }
 
 void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 state, int onGround, float windup, double now, float distance,
-    bool climbing, u8 climbDir, bool seated)
+    bool climbing, u8 climbDir, bool seated, bool looting)
 {
     const float dt = ea.lastTime < 0.0 ? 0.0f : static_cast<float>(std::clamp(now - ea.lastTime, 0.0, 0.25));
     // Detect corner turns while climbing before updating climbSide so we still know the approach side.
@@ -194,6 +194,7 @@ void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 
     in.climbSpeed = std::sqrt(ea.speed * ea.speed + ea.climb * ea.climb);
     in.climbSide = ea.climbSide;
     in.climbUp = ea.climb;
+    in.looting = looting && !seated;
     m_animEvents.clear();
     ea.anim.update(dt, in, distance, m_audio || m_vfx ? &m_animEvents : nullptr);
     if (!m_animEvents.empty()) playAnimEvents(m_animEvents, pos);

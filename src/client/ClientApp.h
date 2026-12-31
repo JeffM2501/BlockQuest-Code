@@ -161,7 +161,7 @@ private:
     EntityAnim* entityAnim(u32 key, const std::string& modelId, const std::vector<std::string>& clips);
     // Speed, climb and the hit flash, then the animator. `onGround` < 0 = unknown (use the climb).
     void animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 state, int onGround, float windup, double now, float distance,
-        bool climbing = false, u8 climbDir = 0, bool seated = false); // seated (Stage 15): a rider, still on its mount
+        bool climbing = false, u8 climbDir = 0, bool seated = false, bool looting = false); // seated (Stage 15): a rider, still on its mount
     // Stage 15: the riding status of an entity's appearance (0 = on foot), and its mount look.
     const MountLook* mountLookOf(net::NetId id) const;
     // Stage 15: a rider sits (riding_loop, else sitting_idle_loop until the art agent's clip comes).
@@ -704,6 +704,7 @@ private:
         std::vector<std::string> nearbyStations;
         // Stage 4 combat.
         net::SelfVitals self;          // own vitals and state from the latest snapshot
+        bool looting = false;          // the latest snapshot says we are checking a corpse
         bool haveSelf = false;
         bool dodgeQueued = false;      // Left Alt pressed: the next input command carries a dodge
         std::optional<net::CharacterState> character;

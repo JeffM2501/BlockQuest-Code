@@ -113,6 +113,8 @@ public:
     const std::optional<ActionBar>& actionBar() const { return m_actionBar; }
     // Combat (Stage 4).
     const net::SelfVitals& self() const { return m_self; }
+    u8 selfFlags() const { return m_selfFlags; }  // our own net::EntityFlag bits in the latest snapshot
+    u8 flagsOf(net::NetId id) const;              // another entity's, as last sent (0 = none seen)
     const std::vector<net::CombatEvent>& combatEvents() const { return m_combatEvents; }
     const std::vector<net::CastEvent>& castEvents() const { return m_castEvents; }
     std::optional<net::EntityKind> kindOf(net::NetId id) const;
@@ -238,6 +240,8 @@ private:
     std::vector<net::BlockUpdate> m_blockUpdates;
     std::optional<ActionBar> m_actionBar;
     net::SelfVitals m_self;
+    u8 m_selfFlags = 0;
+    std::unordered_map<net::NetId, u8> m_entityFlags;
     std::vector<net::CombatEvent> m_combatEvents;
     std::vector<net::CastEvent> m_castEvents;
     std::unordered_map<net::NetId, std::pair<net::EntityKind, u32>> m_kinds;

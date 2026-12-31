@@ -642,6 +642,7 @@ private:
             glm::ivec3 cell{0};
             bool empty() const { return source == net::LootSource::None; }
         } openLoot;
+        double lootPoseUntil = 0.0; // crouched over a corpse at least until then (taking it all at once shows too)
         struct SkillProgress
         {
             SkillSet set;             // Stage 10 (GameServerSkills.cpp): saved in character_skills

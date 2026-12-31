@@ -283,8 +283,11 @@ client presentation and are not.
 | off the ground (players: the replicated flag; creatures: climbing or falling faster than 2.5 m/s) | `jump` |
 | faster than 4 m/s | `run`, scaled with the speed (1 at 5 m/s) |
 | faster than 0.3 m/s | `walk`, scaled with the speed (1 at 2.2 m/s) |
+| checking a corpse (players: `kEntityLooting`) | `crouch_enter`, then `crouch_idle_loop`; `crouch_exit` afterwards |
 | otherwise | `idle` |
 
+  A looter crouches while the corpse's loot window is open, and for 1.2 s (`kLootPoseSeconds`) when they take
+  everything at once. Walking off, and any attack or cast, comes first. Loot chests don't crouch.
   The speed is the interpolated position's, smoothed. A clip a model lacks has a stand-in: `run`
   falls back to `walk`, `walk`, `jump`, `block` and `dodge` to `idle`, `shoot` and `cast` to
   `attack`.

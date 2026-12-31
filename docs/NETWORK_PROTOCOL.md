@@ -64,7 +64,7 @@ by servers started with `--allow-debug-spawn` (the bot harness and tests).
 | `i24 x`, `i24 z` | 1/32 m, range ±262 km |
 | `i16 y` | 1/32 m, range ±1024 m |
 | `u8 yaw` | 1/256 turn |
-| `u8 flags` | onGround, flying, sprinting; v11: climbing, the wall side (2 bits), jump lock ([CLIMBING.md](CLIMBING.md#network-protocol-v11-v13)); v13: auto-climb |
+| `u8 flags` | onGround, flying, sprinting; v11: climbing, the wall side (2 bits), jump lock ([CLIMBING.md](CLIMBING.md#network-protocol-v11-v13)); v13: auto-climb. The auto-climb bit (1 << 7) only means that while climbing: on a dead creature it is v22's "lootable", on a living player who isn't climbing "checking a corpse" (they crouch; clients up to 0.17.3 ignore it) |
 | `u8 health` | v6: fraction of max health, 0..255 (0 = dead) |
 | `u8 state` | v6: casting, blocking, dodging, stunned, dead, wind-up (telegraph), in combat; v11: exhausted |
 

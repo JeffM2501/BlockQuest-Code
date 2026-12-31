@@ -28,6 +28,7 @@ std::string_view clipRoleName(ClipRole r)
         case ClipRole::Hit: return "hit";
         case ClipRole::Death: return "death";
         case ClipRole::Climb: return "climb";
+        case ClipRole::Loot: return "crouch_idle_loop";
         case ClipRole::Count: break;
     }
     return "";
@@ -198,6 +199,7 @@ BaseChoice chooseBase(const AvatarInput& in, const Locomotion& loco)
     if (in.airborne) return {ClipRole::Jump, 1.0f};
     if (in.speed > loco.runAbove) return {ClipRole::Run, std::clamp(in.speed / loco.runSpeed, 0.7f, 1.6f)};
     if (in.speed > loco.walkAbove) return {ClipRole::Walk, std::clamp(in.speed / loco.walkSpeed, 0.6f, 1.7f)};
+    if (in.looting) return {ClipRole::Loot, 1.0f};
     return {ClipRole::Idle, 1.0f};
 }
 
@@ -237,6 +239,7 @@ void AvatarAnimator::setModel(const Model* model, const ClipSet* clips, const Lo
     m_actionLeft = 0.0f;
     m_loopAction = nullptr;
     m_climbCornerLeft = 0.0f;
+    m_crouchLeft = 0.0f;
     m_climbCornerRight = false;
     m_climbCornerOut = false;
     m_lastState = 0;
@@ -255,7 +258,8 @@ const Clip* AvatarAnimator::clipFor(ClipRole r) const
         case ClipRole::Walk:
         case ClipRole::Jump:
         case ClipRole::Block:
-        case ClipRole::Dodge: return m_clips->get(ClipRole::Idle);
+        case ClipRole::Dodge:
+        case ClipRole::Loot: return m_clips->get(ClipRole::Idle);
         case ClipRole::Shoot:
         case ClipRole::Cast: return m_clips->get(ClipRole::Attack);
         default: return nullptr;
@@ -329,6 +333,19 @@ void AvatarAnimator::climbCorner(bool right, bool outside)
     m_baseClip = nullptr; // restart the transition clip cleanly on the next update
 }
 
+const Clip* AvatarAnimator::crouchClipFor(ClipRole role, float dt, float& outSpeed)
+{
+    constexpr float kSpeed = 1.6f; // the clips take 0.83 s each: too slow for a quick look
+    m_crouchLeft = std::max(0.0f, m_crouchLeft - dt);
+    const bool down = role == ClipRole::Loot;
+    const Clip* move = m_clips ? m_clips->find(down ? "crouch_enter" : "crouch_exit") : nullptr;
+    const bool turned = down ? m_base != ClipRole::Loot : m_base == ClipRole::Loot;
+    if (turned) m_crouchLeft = move && m_base != ClipRole::Count ? move->length / kSpeed : 0.0f;
+    if (!move || m_crouchLeft <= 0.0f) return clipFor(role);
+    outSpeed = kSpeed;
+    return move;
+}
+
 const NodeSet* AvatarAnimator::layerMask() const
 {
     // Standing still the layer takes the whole body (the swing's lunge shows); moving, only the
@@ -384,10 +401,16 @@ bool AvatarAnimator::update(float dt, const AvatarInput& in, float distance, std
     m_actionLeft = std::max(0.0f, m_actionLeft - dt);
     m_climbCornerLeft = std::max(0.0f, m_climbCornerLeft - dt);
 
-    const BaseChoice b = chooseBase(in, m_loco);
+    AvatarInput now = in;
+    // Hitting, shooting or casting beside an open corpse is done standing up.
+    if (m_actionLeft > 0.0f || (in.state & net::kStateCasting)) now.looting = false;
+    const BaseChoice b = chooseBase(now, m_loco);
     if (b.role != ClipRole::Climb) m_climbCornerLeft = 0.0f;
     float speed = b.speed;
-    const Clip* c = b.role == ClipRole::Climb ? climbClipFor(in, b.speed, speed) : clipFor(b.role);
+    const Clip* c = b.role == ClipRole::Climb                ? climbClipFor(in, b.speed, speed) :
+        b.role == ClipRole::Loot || b.role == ClipRole::Idle ? crouchClipFor(b.role, dt, speed) :
+                                                               clipFor(b.role);
+    if (b.role != ClipRole::Loot && b.role != ClipRole::Idle) m_crouchLeft = 0.0f;
     if (b.role != m_base || c != m_baseClip)
     {
         const bool once = c && !c->loop;

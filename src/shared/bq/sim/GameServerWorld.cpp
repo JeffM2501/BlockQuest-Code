@@ -796,6 +796,7 @@ net::ActionResult GameServer::runLootAction(Player& p, const net::PlayerAction& 
             if (const std::string why = canLootCorpse(p, *c, *cr); !why.empty()) return fail(a, why);
             LootPool* pool = corpsePool(p, *cr);
             if (!pool || pool->empty()) return fail(a, "Nothing to loot");
+            p.lootPoseUntil = m_now + kLootPoseSeconds;
             if (autoLoot)
             {
                 std::string got;

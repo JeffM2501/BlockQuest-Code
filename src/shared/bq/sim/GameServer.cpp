@@ -366,6 +366,7 @@ void GameServer::startLeaving(Player& p)
     endTradeAndDuel(p);
     p.use = {};
     p.openLoot = {};
+    p.lootPoseUntil = 0.0;
     p.sim.release();
     p.saveDirty = false;
     saveLeaving(p);
@@ -627,6 +628,8 @@ void GameServer::tick(u64 tickIndex, double now)
         ReplicatedEntity r{p.id, s.position, p.sim.yaw, flags, p.name, p.color, &p.appearance};
         if (const Combatant* c = combatantOf(p.id))
         {
+            if (c->alive() && !s.climbing && (p.openLoot.source == net::LootSource::Creature || now < p.lootPoseUntil))
+                r.flags |= net::kEntityLooting;
             r.level = static_cast<u8>(std::clamp(c->level, 1, 255));
             r.health = c->healthByte();
             r.state = c->stateBits(now);

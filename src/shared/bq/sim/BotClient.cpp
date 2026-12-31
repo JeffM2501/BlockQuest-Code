@@ -308,11 +308,13 @@ void BotClient::handle(const net::Packet& p)
                 m_position = s->selfPosition;
                 m_havePosition = true;
                 m_self = s->self;
+                m_selfFlags = s->selfFlags;
                 m_lastServerTick = s->serverTick;
                 for (const auto& e : s->entities)
                 {
                     m_entityPos[e.id] = e.position;
                     m_entityState[e.id] = e.state;
+                    m_entityFlags[e.id] = e.flags;
                 }
                 ++m_stats.snapshots;
                 m_stats.entityUpdates += s->entities.size();
@@ -333,6 +335,7 @@ void BotClient::handle(const net::Packet& p)
             if (auto s = net::decodeEntityDespawn(p))
             {
                 m_known.erase(s->id);
+                m_entityFlags.erase(s->id);
                 ++m_stats.despawns;
             }
             break;
@@ -691,6 +694,12 @@ std::optional<net::EntityKind> BotClient::kindOf(net::NetId id) const
     auto it = m_kinds.find(id);
     if (it == m_kinds.end()) return std::nullopt;
     return it->second.first;
+}
+
+u8 BotClient::flagsOf(net::NetId id) const
+{
+    auto it = m_entityFlags.find(id);
+    return it == m_entityFlags.end() ? u8{0} : it->second;
 }
 
 std::optional<u32> BotClient::archetypeOf(net::NetId id) const
