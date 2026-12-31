@@ -27,8 +27,8 @@ class Vfs;
 namespace bq::model
 {
 
-// Clip roles by their standard file names (animations/<folder>/<name>.bqanim). Loot is the crouch over a
-// corpse: `crouch_idle_loop`, with `crouch_enter` before and `crouch_exit` after it.
+// Clip roles by their standard file names (animations/<folder>/<name>.bqanim). Loot is searching a
+// corpse, crouched: `loot_loop`, with `crouch_enter` before and `crouch_exit` after it.
 enum class ClipRole : u8 { Idle, Walk, Run, Jump, Attack, Shoot, Cast, Block, Dodge, Hit, Death, Climb, Loot, Count };
 inline constexpr size_t kClipRoleCount = static_cast<size_t>(ClipRole::Count);
 std::string_view clipRoleName(ClipRole r);

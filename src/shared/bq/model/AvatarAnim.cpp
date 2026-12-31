@@ -28,7 +28,7 @@ std::string_view clipRoleName(ClipRole r)
         case ClipRole::Hit: return "hit";
         case ClipRole::Death: return "death";
         case ClipRole::Climb: return "climb";
-        case ClipRole::Loot: return "crouch_idle_loop";
+        case ClipRole::Loot: return "loot_loop";
         case ClipRole::Count: break;
     }
     return "";
@@ -258,8 +258,12 @@ const Clip* AvatarAnimator::clipFor(ClipRole r) const
         case ClipRole::Walk:
         case ClipRole::Jump:
         case ClipRole::Block:
-        case ClipRole::Dodge:
-        case ClipRole::Loot: return m_clips->get(ClipRole::Idle);
+        case ClipRole::Dodge: return m_clips->get(ClipRole::Idle);
+        case ClipRole::Loot:
+        {
+            const Clip* c = m_clips->find("crouch_idle_loop");
+            return c ? c : m_clips->get(ClipRole::Idle);
+        }
         case ClipRole::Shoot:
         case ClipRole::Cast: return m_clips->get(ClipRole::Attack);
         default: return nullptr;

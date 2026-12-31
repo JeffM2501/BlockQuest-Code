@@ -125,7 +125,7 @@ TEST_CASE("Checking a corpse: crouches down, stays there, gets up; moving and fi
     const Model fig = makeFigure();
     const Clip idle = turn("idle", "torso", 5.0f, 1.0f, true), walk = turn("walk", "leg_r", 30.0f, 1.0f, true);
     const Clip attack = turn("attack", "arm_r", 90.0f, 0.5f, false, "hit", 0.25f);
-    const Clip enter = turn("crouch_enter", "leg_r", 60.0f, 0.8f, false), down = turn("crouch_idle_loop", "leg_r", 60.0f, 1.0f, true),
+    const Clip enter = turn("crouch_enter", "leg_r", 60.0f, 0.8f, false), down = turn("loot_loop", "leg_r", 60.0f, 1.0f, true),
                leave = turn("crouch_exit", "leg_r", 60.0f, 0.8f, false);
     ClipSet set;
     for (const Clip* c : {&idle, &walk, &attack, &enter, &down, &leave}) set.named[c->name] = c;
@@ -161,6 +161,17 @@ TEST_CASE("Checking a corpse: crouches down, stays there, gets up; moving and fi
     late.setModel(&fig, &set);
     late.update(0.0f, loot);
     CHECK(late.animator().baseClip() == &down);
+    // Without the searching clip: the plain crouch.
+    Clip plainCrouch = down;
+    plainCrouch.name = "crouch_idle_loop";
+    ClipSet old = set;
+    old.named.erase("loot_loop");
+    old.named[plainCrouch.name] = &plainCrouch;
+    old.resolveRoles();
+    AvatarAnimator crouched;
+    crouched.setModel(&fig, &old);
+    crouched.update(0.0f, loot);
+    CHECK(crouched.animator().baseClip() == &plainCrouch);
     // A model without the clips just stands.
     ClipSet bare;
     bare.named["idle"] = &idle;
@@ -565,15 +576,44 @@ TEST_CASE("Gather and craft clips: every skill resolves to a bound humanoid clip
         CHECK(b.trackNode.size() > 0);
     }
 
-    // Checking a corpse crouches (chooseBase's Loot role).
-    for (const char* name : {"crouch_enter", "crouch_idle_loop", "crouch_exit"})
+    // Checking a corpse crouches (chooseBase's Loot role): the feet stay on the ground, so the body goes down,
+    // and while searching both hands are near the ground in front (-Z).
+    const auto nodeAt = [&](const Pose& pose, const char* node)
+    {
+        std::vector<glm::mat4> mats;
+        evaluate(*player, &pose, mats);
+        for (size_t n = 0; n < player->nodes.size(); ++n)
+            if (player->nodes[n].name == node) return glm::vec3(mats[n][3]);
+        FAIL(node);
+        return glm::vec3(0.0f);
+    };
+    const Pose rest = restPose(*player);
+    const float ankle = nodeAt(rest, "foot_l").y, hips = nodeAt(rest, "hips").y;
+    for (const char* name : {"crouch_enter", "crouch_idle_loop", "crouch_exit", "loot_loop"})
     {
         const Clip* c = set->find(name);
         REQUIRE_MESSAGE(c, name);
-        CHECK(c->loop == (std::string_view(name) == "crouch_idle_loop"));
-        CHECK(bindClip(*c, *player).missing.empty());
+        CHECK(c->loop == std::string_view(name).ends_with("_loop"));
+        const ClipBinding binding = bindClip(*c, *player);
+        CHECK(binding.missing.empty());
+        for (int i = 0; i <= 10; ++i)
+        {
+            CAPTURE(name);
+            CAPTURE(i);
+            Pose pose;
+            samplePose(*c, binding, *player, c->length * 0.1f * static_cast<float>(i) * 0.999f, pose);
+            for (const char* foot : {"foot_l", "foot_r"}) CHECK(std::abs(nodeAt(pose, foot).y - ankle) < 0.08f);
+            if (!c->loop) continue;
+            CHECK(nodeAt(pose, "hips").y < hips - 0.35f);
+            if (std::string_view(name) != "loot_loop") continue;
+            for (const char* hand : {"hand_l", "hand_r"})
+            {
+                CHECK(nodeAt(pose, hand).y < 0.4f);
+                CHECK(nodeAt(pose, hand).z < -0.25f);
+            }
+        }
     }
-    CHECK(set->get(ClipRole::Loot) == set->find("crouch_idle_loop"));
+    CHECK(set->get(ClipRole::Loot) == set->find("loot_loop"));
 
     // Looping gather action keeps playing while held, doesn't restart each frame, and fades out when cleared.
     AvatarAnimator a;
